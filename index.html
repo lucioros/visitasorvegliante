@@ -197,7 +197,7 @@ function sanitize(d){
   d.users=d.users.filter(u=>u&&typeof u==='object').map(u=>{if(!okId(u.id)){u.id=uid();u.pin=null;}u.name=String(u.name||'').slice(0,80);if(u.gsId!=null&&!okId(u.gsId))delete u.gsId;return u;});
   d.visite=d.visite.filter(v=>v&&typeof v==='object').map(v=>{if(!okId(v.id))v.id=uid();
     v.days=(v.days||[]).filter(x=>x&&okDate(x.date));
-    v.bookings=(v.bookings||[]).filter(b=>b&&okId(b.id)&&okId(b.userId)&&okDate(b.date)&&(b.slot==='M'||b.slot==='P')).map(b=>{if(b.con!=='M')b.con='S';return b;});
+    v.bookings=(v.bookings||[]).filter(b=>b&&okId(b.id)&&okId(b.userId)&&okDate(b.date)&&(b.slot==='M'||b.slot==='P')).map(b=>{if(b.con!=='M')b.con='S';if(b.ora!=null&&!/^\d{1,2}:\d{2}$/.test(String(b.ora)))delete b.ora;return b;});
     v.eventi=(v.eventi||[]).filter(e=>e&&okId(e.id)&&okDate(e.date)).map(e=>{if(!QUANDO.some(q=>q[0]===e.quando))e.quando='M';e.chi=(Array.isArray(e.chi)?e.chi:[]).filter(p=>p==='S'||p==='M');return e;});
     return v;});
   if(d.attiva!=null&&!okId(d.attiva))d.attiva=null;
@@ -248,6 +248,19 @@ const tmin=t=>{const m=String(t||'').match(/(\d{1,2})\s*[:.,h]\s*(\d{2})?/);retu
 const evAfter=(e,s)=>{const a=tmin(e.orario),b=tmin(s?.orario);return a!=null&&b!=null&&a>b;}; // evento che inizia dopo l'incontro per il servizio
 const fmtMin=m=>Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
 /* orario dell'appuntamento: se in quella mezza giornata c'è l'adunanza con i pionieri, 1 ora dopo il suo inizio */
+const SECOND_TIME={M:'10:45',P:'17:30'}; // orario del secondo turno
+/* orario di una prenotazione: quello salvato quando è stata fatta; per le vecchie, in base all'ordine (la prima l'orario normale, le altre il secondo turno) */
+function bTime(v,b){
+  if(b.ora)return b.ora;
+  const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
+  const list=slotBookings(v,b.date,b.slot,b.con||'S').slice().sort((x,y)=>String(x.at||'').localeCompare(String(y.at||''))||String(x.id).localeCompare(String(y.id)));
+  return list.findIndex(x=>x.id===b.id)>0?SECOND_TIME[b.slot]:apptTime(v,b.date,b.slot,b.con||'S',s);
+}
+/* orario per il prossimo che prenota: se l'orario normale è già preso, il secondo turno */
+function nextTime(v,date,k,p,s){
+  const base=apptTime(v,date,k,p,s), taken=slotBookings(v,date,k,p).map(b=>bTime(v,b));
+  return taken.includes(base)?SECOND_TIME[k]:base;
+}
 function apptTime(v,date,k,p,s){
   const e=v.eventi.find(e=>e.tipo==='pionieri'&&e.date===date&&e.quando===k&&(e.chi||[]).includes(p)&&tmin(e.orario)!=null);
   return e?fmtMin(tmin(e.orario)+60):(s?.orario||'');
@@ -523,7 +536,7 @@ function notifyAdmin(kind,b){
   const v=V(); if(!v||!b)return;
   const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
   const head={new:'📅 *Nuova prenotazione*',edit:'✏️ *Prenotazione modificata*',del:'❌ *Prenotazione annullata*'}[kind];
-  let t=`${head}\n${b.userName||userName(S.data,b)}${b.tel?' – '+b.tel:''}\n${fmtDay(b.date)} · ${slotName(b.slot)}${apptTime(v,b.date,b.slot,b.con,s)?' ore '+apptTime(v,b.date,b.slot,b.con,s):''}\n${conLabel(v,b.con)}`;
+  let t=`${head}\n${b.userName||userName(S.data,b)}${b.tel?' – '+b.tel:''}\n${fmtDay(b.date)} · ${slotName(b.slot)}${bTime(v,b)?' ore '+bTime(v,b):''}\n${conLabel(v,b.con)}`;
   if(kind!=='del'&&detailText(b))t+=`\n${detailText(b)}`;
   if(S.user&&b.userId!==S.user.id)t+=`\n(inserita da ${S.user.name})`;
   sendNotify(t);
@@ -579,7 +592,7 @@ function renderSheet(){
   const hasStudi=sh.motivi.includes('studi');
   if(hasStudi&&!sh.studi.length)sh.studi.push({pub:'',lez:'',par:''});
   let h=`<h2>${sh.mode==='new'?'Prenota':'Modifica'} l'uscita</h2>
-  <p><b>${esc(fmtDay(sh.date))}</b> · ${slotName(sh.k)}${apptTime(v,sh.date,sh.k,sh.p,s)?' · ore '+esc(apptTime(v,sh.date,sh.k,sh.p,s)):''}</p>
+  ${(()=>{const bb=sh.mode==='edit'?v.bookings.find(x=>x.id===sh.id):null,tt=bb?bTime(v,bb):nextTime(v,sh.date,sh.k,sh.p,s);return `<p><b>${esc(fmtDay(sh.date))}</b> · ${slotName(sh.k)}${tt?' · ore '+esc(tt):''}</p>`;})()}
   <p><span class="pill">${esc(conLabel(v,sh.p))}</span></p>
   ${s.luogo?`<p class="muted">📍 ${esc(s.luogo)}</p>`:''}${other?`<p>Per: <b>${esc(who)}</b></p>`:''}
   <label>${other?'Numero di telefono di '+esc(who):'Il tuo numero di telefono'}</label>
@@ -628,7 +641,8 @@ async function shSave(){
   if(sh.mode==='new'){
     ok=await mutate(`Prenotazione ${sh.date} ${slotName(sh.k)} con ${conShort(sh.p)}: ${who}`,d=>{
       const e=canBook(d,sh.userId,sh.date,sh.k,sh.p,asAdmin); if(e)return e;
-      V(d).bookings.push(Object.assign({id:uid(),date:sh.date,slot:sh.k,con:sh.p,userId:sh.userId,userName:who,at:new Date().toISOString(),by:S.user.id},det));
+      const vv=V(d), sl=vv.days.find(x=>x.date===sh.date)?.slots?.[sh.k]||{};
+      vv.bookings.push(Object.assign({id:uid(),ora:nextTime(vv,sh.date,sh.k,sh.p,sl),date:sh.date,slot:sh.k,con:sh.p,userId:sh.userId,userName:who,at:new Date().toISOString(),by:S.user.id},det));
       const u=d.users.find(x=>x.id===sh.userId); if(u)u.tel=tel;
     });
   }else{
@@ -668,12 +682,12 @@ function calLink(b){
   const parts=[(b.motivi||[]).map(motivoName).join(', ')];
   (b.studi||[]).forEach(x=>parts.push('Studio: '+x.pub+(x.lez?', lezione '+x.lez:'')+(x.par?', paragrafo '+x.par:'')));
   if(b.note)parts.push('Note: '+b.note);
-  const ev={t:'Servizio '+conLabel(v,b.con).replace(/^Con/,'con'),d:b.date,h:apptTime(v,b.date,b.slot,b.con,s)||(b.slot==='M'?'9:30':'15:30'),l:s.luogo||'',x:parts.filter(Boolean).join('\n'),a:'20:00',u:120};
+  const ev={t:'Servizio '+conLabel(v,b.con).replace(/^Con/,'con'),d:b.date,h:bTime(v,b)||(b.slot==='M'?'9:30':'15:30'),l:s.luogo||'',x:parts.filter(Boolean).join('\n'),a:'20:00',u:120};
   return location.origin+location.pathname.replace(/[^/]*$/,'')+'cal.html#e='+b64url(JSON.stringify(ev));
 }
 function confirmText(b){
   const v=V(), s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{}, u=S.data.users.find(x=>x.id===b.userId)||{name:userName(S.data,b)};
-  const t=apptTime(v,b.date,b.slot,b.con,s);
+  const t=bTime(v,b);
   return `Ciao ${firstName(u)}! Ti confermo l'uscita in servizio:
 📅 ${fmtDay(b.date)} · ${slotName(b.slot)}${t?' ore '+t:''}
 👤 ${conLabel(v,b.con)}${s.luogo?'\n📍 '+s.luogo:''}
@@ -701,7 +715,7 @@ const confState=b=>b.conf?`Conferma inviata il ${new Date(b.conf.at).toLocaleDat
 /* dopo il salvataggio di una prenotazione */
 function afterBook(b,mode){
   if(!b)return;
-  const v=V(), s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{}, t=apptTime(v,b.date,b.slot,b.con,s), mine=b.userId===S.user.id;
+  const v=V(), s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{}, t=bTime(v,b), mine=b.userId===S.user.id;
   S.sheet={mode:'info'};
   $('#sheet').innerHTML=`<h2>✅ ${mode==='new'?(mine?'Prenotazione confermata':'Prenotazione inserita'):'Modifiche salvate'}</h2>
     <p><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${t?' · ore '+esc(t):''}</p><p class="muted">${esc(conLabel(v,b.con))}${s.luogo?' · 📍 '+esc(s.luogo):''}</p>
@@ -723,7 +737,7 @@ function renderConfSeq(){
   const q=S.conf,tot=q.list.length;let h=`<h2>Conferme con il calendario</h2>`;
   if(q.i>=tot)h+=`<div class="banner ok">Finito! Conferme mandate: <b>${q.sent}</b> su ${tot}.</div><button class="btn full" onclick="S.conf=null;closeSheet();render()">Chiudi</button>`;
   else{const b=V().bookings.find(x=>x.id===q.list[q.i]);if(!b){q.i++;return renderConfSeq();}
-    const v=V(),s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{},t=apptTime(v,b.date,b.slot,b.con,s);
+    const v=V(),s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{},t=bTime(v,b);
     h+=`<p class="muted">${q.i+1} di ${tot}</p><div style="height:6px;background:#e4ebf0;border-radius:3px;margin:6px 0 14px"><div style="height:6px;width:${Math.round(q.i/tot*100)}%;background:var(--ok);border-radius:3px"></div></div>
       <p style="font-size:18px"><b>${esc(userName(S.data,b))}</b></p><p>${esc(fmtDay(b.date))} · ${slotName(b.slot)}${t?' ore '+esc(t):''}</p><p class="muted">${esc(conLabel(v,b.con))} · ${esc(confState(b))}</p>
       ${confButtons(b,'confNext(true)')}
@@ -746,7 +760,7 @@ function renderHome(){
   <p class="muted">${esc(v.nome||'')}${v.sorvegliante?' · sorvegliante: '+esc(v.sorvegliante):''}${v.conMoglie&&v.moglie?' e '+esc(v.moglie):''}</p>`;
   if(mine.length){
     h+=`<p>Le tue uscite:</p><ul class="who">${mine.map(b=>{const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
-      return `<li style="align-items:flex-start"><span><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${apptTime(v,b.date,b.slot,b.con,s)?' · ore '+esc(apptTime(v,b.date,b.slot,b.con,s)):''}<br><span class="muted">${esc(conLabel(v,b.con))}</span>${s.luogo?'<br><span class="muted">📍 '+esc(s.luogo)+'</span>':''}<br>${detailHtml(b,true)}</span>
+      return `<li style="align-items:flex-start"><span><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${bTime(v,b)?' · ore '+esc(bTime(v,b)):''}<br><span class="muted">${esc(conLabel(v,b.con))}</span>${s.luogo?'<br><span class="muted">📍 '+esc(s.luogo)+'</span>':''}<br>${detailHtml(b,true)}</span>
       <span style="display:flex;flex-direction:column;gap:4px"><button class="btn sm sec" onclick="openEdit('${b.id}')">Modifica</button><a class="btn sm sec" href="${esc(calLink(b))}" target="_blank" rel="noopener">📅</a></span></li>`;}).join('')}</ul>`;
   }else h+=`<p>Non hai ancora prenotato. Scegli qui sotto una mezza giornata libera.</p>`;
   if(max>0)h+=`<p class="muted">${max===1?'Ognuno può prenotare una sola uscita.':`Ognuno può prenotare fino a ${max} uscite.`}</p>`;
@@ -778,7 +792,8 @@ function renderHome(){
         if(list.length){
           h+=`<ul class="who">${list.map(b=>{const mineB=b.userId===me.id;
             if(!show&&!mineB)return'';
-            return `<li style="align-items:flex-start"><span>${mineB?'<b>Tu</b>':esc(userName(d,b))}${(mineB||adm)?'<br>'+detailHtml(b,adm):''}</span>
+            const bt=bTime(v,b);
+            return `<li style="align-items:flex-start"><span>${bt&&bt!==pt?'<span class="pill" style="margin-right:6px">'+esc(bt)+'</span>':''}${mineB?'<b>Tu</b>':esc(userName(d,b))}${(mineB||adm)?'<br>'+detailHtml(b,adm):''}</span>
             ${(mineB||adm)?`<button class="btn sm sec" onclick="openEdit('${b.id}')">${mineB?'Modifica':'Dettagli'}</button>`:''}</li>`;}).join('')}</ul>`;
           if(!show)h+=`<p class="muted">${list.length} su ${cap} prenotati</p>`;
         }
@@ -1085,7 +1100,6 @@ Ci sono ancora posti liberi per uscire in servizio:
 • Android: apri il link con Chrome e tocca "Installa" (oppure menu ⋮ → "Installa app").
 
 ☎️ Se non hai ancora installato l'app o non riesci a farlo, comunicami l'appuntamento per telefono o con un messaggio WhatsApp: {contatto}.`;
-const SECOND_TIME={M:'10:45',P:'17:30'};
 function postiList(){
   const d=S.data, v=V(d), today=todayStr(); let t='';
   for(const p of persList(v)){
@@ -1094,8 +1108,7 @@ function postiList(){
       const parts=[];
       for(const[k,label]of SLOTS){const s=day.slots[k];if(!available(v,day,k,p))continue;
         const fr=persCap(d,s,p)-slotBookings(v,day.date,k,p).length; if(fr<=0)continue;
-        const booked=slotBookings(v,day.date,k,p).length>0;
-        const tt=booked?SECOND_TIME[k]:apptTime(v,day.date,k,p,s); // c'è già una prenotazione: orario del secondo appuntamento
+        const tt=nextTime(v,day.date,k,p,s); // se l'orario normale è già preso: secondo turno
         parts.push(`${label.toLowerCase()}${tt?' ore '+tt:''} (${fr===1?'1 posto':fr+' posti'})`);}
       if(parts.length){t+=`• ${fmtDay(day.date)}: ${parts.join(', ')}\n`;n++;}
     }
@@ -1224,7 +1237,7 @@ function visitText(d,v,withDetails){
       for(const p of ps){const list=slotBookings(v,day.date,k,p),cap=persCap(d,s,p),fr=cap-list.length;
         const tp=apptTime(v,day.date,k,p,s);
         t+=`  ${v.conMoglie?conLabel(v,p):'Appuntamenti'}${tp!==t0&&tp?' ore '+tp:''}${fr>0?` [${fr===1?'1 posto libero':fr+' posti liberi'}]`:''}:\n`;
-        list.forEach(b=>{const tel=withDetails?userTel(d,b):'';t+=`    • ${userName(d,b)}${tel?' ('+tel+')':''}${withDetails&&detailText(b)?' – '+detailText(b):''}\n`;});
+        list.forEach(b=>{const tel=withDetails?userTel(d,b):'',bt=bTime(v,b);t+=`    • ${bt&&bt!==(tp||t0)?'ore '+bt+' – ':''}${userName(d,b)}${tel?' ('+tel+')':''}${withDetails&&detailText(b)?' – '+detailText(b):''}\n`;});
         if(!list.length)t+='    • nessuno\n';}
       evs.filter(e=>evAfter(e,s)).forEach(e=>t+='  '+evLine(e)+'\n');
     }
@@ -1289,7 +1302,8 @@ function pdfColumn(d,v,p){ // righe del riquadro di una persona
       if(!list.length)L.push({t:'none',s:'nessun appuntamento'});
       list.forEach(b=>{
         const tel=userTel(d,b), mot=(b.motivi||[]).map(motivoName).join(', ');
-        L.push({t:'item',s:`${userName(d,b)}${tel?'  tel. '+tel:''}${mot?'  ('+mot+')':''}`});
+        const bt=bTime(v,b), st0=apptTime(v,day.date,k,p,s);
+        L.push({t:'item',s:`${bt&&bt!==st0?'ore '+bt+'  ':''}${userName(d,b)}${tel?'  tel. '+tel:''}${mot?'  ('+mot+')':''}`});
         (b.studi||[]).forEach(x=>L.push({t:'sub',s:`Studio: ${x.pub}${x.lez?', lezione '+x.lez:''}${x.par?', paragrafo '+x.par:''}`}));
         if(b.note)L.push({t:'sub',s:'Note: '+b.note});
       });
@@ -1443,7 +1457,7 @@ function downloadCsv(){
   const rows=[['Visita','Sorvegliante','Data','Mezza giornata','Orario','Luogo','Con','Fratello/Sorella','Telefono','Servizio di campo','Visite ulteriori','Studi biblici','Pubblicazione','Lezione','Paragrafo','Note','Prenotato il']];
   d.visite.forEach(v=>[...v.bookings].sort((a,b)=>(a.date+a.slot).localeCompare(b.date+b.slot)).forEach(b=>{
     const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{},m=b.motivi||[],st=b.studi?.length?b.studi:[{}];
-    st.forEach(x=>rows.push([v.nome,v.sorvegliante,b.date,slotName(b.slot),apptTime(v,b.date,b.slot,b.con,s),s.luogo,b.con==='M'?'Moglie':'Sorvegliante',userName(d,b),userTel(d,b),m.includes('campo')?'sì':'',m.includes('ulteriori')?'sì':'',m.includes('studi')?'sì':'',x.pub,x.lez,x.par,b.note,(b.at||'').slice(0,10)]));}));
+    st.forEach(x=>rows.push([v.nome,v.sorvegliante,b.date,slotName(b.slot),bTime(v,b),s.luogo,b.con==='M'?'Moglie':'Sorvegliante',userName(d,b),userTel(d,b),m.includes('campo')?'sì':'',m.includes('ulteriori')?'sì':'',m.includes('studi')?'sì':'',x.pub,x.lez,x.par,b.note,(b.at||'').slice(0,10)]));}));
   const csv='﻿'+rows.map(r=>r.map(q).join(';')).join('\r\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='storico-visite-sorvegliante-'+todayStr()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
