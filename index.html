@@ -345,7 +345,7 @@ function header(){
 }
 function unsavedOk(){return !S.draftDays||confirm('Ci sono modifiche ai giorni non salvate. Uscire comunque?');}
 function go(v){if(!unsavedOk())return;S.draftDays=null;S.imp=null;S.view=v;render();scrollTo(0,0);refresh(true);}
-function setTab(t){if(t!==S.tab&&!unsavedOk())return;S.draftDays=null;S.imp=null;S.hg=null;S.tab=t;render();scrollTo(0,0);refresh(true);}
+function setTab(t){if(t!==S.tab&&!unsavedOk())return;S.draftDays=null;S.imp=null;S.hg=null;S.invDraft=null;S.invOpen=false;S.tab=t;render();scrollTo(0,0);refresh(true);}
 function render(){
   header();
   if(!S.data)return;
@@ -905,7 +905,7 @@ function waNum(tel){let d=String(tel||'').trim().replace(/[^\d+]/g,'');
   if((d.length===10&&d[0]==='3')||(d[0]==='0'&&d.length>=6&&d.length<=11))return '39'+d;
   return d;}
 const firstName=u=>u.nome||String(u.name||'').split(' ').slice(-1)[0];
-function personalMsg(u){return `Ciao ${firstName(u)}! `+inviteMsg(inviteLink(true));}
+function personalMsg(u){return inviteMsg(inviteLink(true),firstName(u));}
 function waHref(u){return `https://wa.me/${waNum(u.tel)}?text=${encodeURIComponent(personalMsg(u))}`;}
 function tgHref(u){const link=inviteLink(true);return `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(personalMsg(u).replace(link,'(link qui sopra)'))}`;}
 const viaName=v=>v==='tg'?'Telegram':'WhatsApp';
@@ -1224,14 +1224,29 @@ function downloadCsv(){
 }
 
 /* --- Impostazioni generali, sicurezza e invito --- */
-function inviteMsg(link){
-  const pw=lsGet(LS_PW)||'';
-  return `Per prenotare un'uscita in servizio con il sorvegliante di circoscrizione apri questo link, scegli il tuo nome e crea il tuo PIN:
-${link}
+const DEFAULT_INVITO=`Ciao {nome}! Per prenotare un'uscita in servizio con il sorvegliante di circoscrizione apri questo link, scegli il tuo nome e crea il tuo PIN:
+{link}
 
 📲 Per averla come app sul telefono:
-• iPhone: apri il link con Safari (se si apre dentro WhatsApp tocca ⋯ e poi "Apri in Safari"), tocca il pulsante Condividi e scegli "Aggiungi alla schermata Home". Se l'app ti chiede la password della congregazione, è: ${pw}
+• iPhone: apri il link con Safari (se si apre dentro WhatsApp tocca ⋯ e poi "Apri in Safari"), tocca il pulsante Condividi e scegli "Aggiungi alla schermata Home". Se l'app ti chiede la password della congregazione, è: {password}
 • Android: apri il link con Chrome e tocca "Installa" (oppure menu ⋮ → "Installa app").`;
+function fillInvito(tpl,link,nome){
+  let t=String(tpl||'').trim()?String(tpl):DEFAULT_INVITO;
+  const v=S.data?V():null, st=S.data?.settings||{};
+  t=nome?t.replace(/\{nome\}/gi,nome):t.replace(/\s*\{nome\}/gi,'');
+  if(!/\{link\}/i.test(t))t=t.replace(/\s*$/,'')+'\n'+'{link}';
+  return t.replace(/\{link\}/gi,link).replace(/\{password\}/gi,lsGet(LS_PW)||'')
+    .replace(/\{congregazione\}/gi,st.congregazione||'').replace(/\{sorvegliante\}/gi,v?.sorvegliante||'').replace(/\{moglie\}/gi,v?.moglie||'');
+}
+function inviteMsg(link,nome){return fillInvito(S.data?.settings?.invitoTesto,link,nome);}
+function invTplCurrent(){return S.invDraft??(S.data.settings.invitoTesto||DEFAULT_INVITO);}
+function invTplInput(t){S.invDraft=t;const el=$('#inv_prev');if(el)el.textContent=fillInvito(t,inviteLink(true),'Mario');}
+async function saveInvTpl(reset){
+  if(reset&&!confirm('Ripristinare il testo originale del messaggio?'))return;
+  let t=reset?'':String(S.invDraft??$('#inv_tpl').value);
+  if(t.trim()===DEFAULT_INVITO.trim())t='';
+  if(t&&!/\{link\}/i.test(t)&&!confirm('Nel testo manca {link}: il link verrà aggiunto in fondo al messaggio. Va bene?'))return;
+  if(await mutate('Testo invito',d=>{if(t)d.settings.invitoTesto=t;else delete d.settings.invitoTesto;})){S.invDraft=null;render();toast(reset?'Testo originale ripristinato':'Testo del messaggio salvato ✓');}
 }
 function inviteLink(withPw){return location.origin+location.pathname+(withPw?'#p='+b64url(lsGet(LS_PW)||''):'');}
 function admSettings(){
@@ -1241,7 +1256,14 @@ function admSettings(){
   return `<div class="card"><h2>Invita i fratelli</h2>
     <p>Il link qui sotto contiene già la password della congregazione: chi lo apre deve solo scegliere il suo nome e creare il PIN. Mandalo in privato o nel gruppo della congregazione, non pubblicarlo.</p>
     <span class="mono">${esc(linkPw)}</span>
-    <details style="margin-top:10px"><summary class="muted">Vedi il messaggio che verrà inviato</summary><pre class="mono" style="white-space:pre-wrap;margin-top:8px">${esc(msg)}</pre></details>
+    <details style="margin-top:10px"${S.invDraft!=null||S.invOpen?' open':''} ontoggle="S.invOpen=this.open"><summary><b>Modifica il testo del messaggio</b></summary>
+      <p class="muted" style="margin-top:8px">Puoi scrivere quello che vuoi. Queste parole tra parentesi graffe vengono sostituite da sole:<br>
+      <code>{nome}</code> nome del fratello · <code>{link}</code> link dell'app · <code>{password}</code> password della congregazione · <code>{congregazione}</code> · <code>{sorvegliante}</code> · <code>{moglie}</code></p>
+      <textarea id="inv_tpl" style="min-height:220px;font-size:14px" oninput="invTplInput(this.value)">${esc(invTplCurrent())}</textarea>
+      <div class="actions"><button class="btn sm" onclick="saveInvTpl(false)">Salva testo</button><button class="btn sm sec" onclick="saveInvTpl(true)">Ripristina testo originale</button></div>
+      <p class="muted" style="margin-top:12px">Anteprima (per un fratello di nome Mario):</p>
+      <pre class="mono" id="inv_prev" style="white-space:pre-wrap">${esc(fillInvito(invTplCurrent(),linkPw,'Mario'))}</pre>
+      ${S.invDraft!=null?'<p class="muted" style="color:var(--warn)">Modifiche non ancora salvate.</p>':''}</details>
     <div class="actions"><button class="btn sm" onclick="copy(inviteMsg(inviteLink(true)))">Copia messaggio</button><button class="btn sm sec" onclick="copy(inviteLink(true))">Copia solo il link</button>
     <a class="btn sm ok" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Invia su WhatsApp</a>
     <button class="btn sm sec" onclick="copy(inviteLink(false))">Link senza password</button></div></div>
