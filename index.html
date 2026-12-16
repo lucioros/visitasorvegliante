@@ -248,18 +248,20 @@ const tmin=t=>{const m=String(t||'').match(/(\d{1,2})\s*[:.,h]\s*(\d{2})?/);retu
 const evAfter=(e,s)=>{const a=tmin(e.orario),b=tmin(s?.orario);return a!=null&&b!=null&&a>b;}; // evento che inizia dopo l'incontro per il servizio
 const fmtMin=m=>Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
 /* orario dell'appuntamento: se in quella mezza giornata c'è l'adunanza con i pionieri, 1 ora dopo il suo inizio */
-const SECOND_TIME={M:'10:45',P:'17:30'}; // orario del secondo turno
+const TURNI_DEF={M1:'9:30',M2:'10:45',P1:'15:30',P2:'17:30'};
+const turno=(k,n)=>{const t=S.data?.settings?.turni||{};return t[k+n]||TURNI_DEF[k+n];}; // k = M/P, n = 1/2
+const SECOND_TIME={get M(){return turno('M',2);},get P(){return turno('P',2);}}; // orario del secondo turno (dalle impostazioni)
 /* orario di una prenotazione: quello salvato quando è stata fatta; per le vecchie, in base all'ordine (la prima l'orario normale, le altre il secondo turno) */
 function bTime(v,b){
   if(b.ora)return b.ora;
   const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
   const list=slotBookings(v,b.date,b.slot,b.con||'S').slice().sort((x,y)=>String(x.at||'').localeCompare(String(y.at||''))||String(x.id).localeCompare(String(y.id)));
-  return list.findIndex(x=>x.id===b.id)>0?SECOND_TIME[b.slot]:apptTime(v,b.date,b.slot,b.con||'S',s);
+  return list.findIndex(x=>x.id===b.id)>0&&persCap(S.data,s,b.con||'S')>1?SECOND_TIME[b.slot]:apptTime(v,b.date,b.slot,b.con||'S',s);
 }
 /* orario per il prossimo che prenota: se l'orario normale è già preso, il secondo turno */
 function nextTime(v,date,k,p,s){
   const base=apptTime(v,date,k,p,s), taken=slotBookings(v,date,k,p).map(b=>bTime(v,b));
-  return taken.includes(base)?SECOND_TIME[k]:base;
+  return taken.includes(base)&&persCap(S.data,s,p)>1?SECOND_TIME[k]:base;
 }
 function apptTime(v,date,k,p,s){
   const e=v.eventi.find(e=>e.tipo==='pionieri'&&e.date===date&&e.quando===k&&(e.chi||[]).includes(p)&&tmin(e.orario)!=null);
@@ -830,7 +832,7 @@ function admDays(){
   let h=`<div class="card"><h2>Aggiungi i giorni della visita</h2><p class="muted">${esc(v.nome)}</p>
     <div class="row2"><div><label>Dal</label><input type="date" id="g_from"></div><div><label>Al</label><input type="date" id="g_to"></div></div>
     <label class="chk"><input type="checkbox" id="g_nomon" checked> Escludi il lunedì</label>
-    <div class="row2"><div><label>Orario mattina</label><input id="g_om" value="9:30"></div><div><label>Orario pomeriggio</label><input id="g_op" value="15:30"></div></div>
+    <div class="row2"><div><label>Mattina (primo turno)</label><input id="g_om" value="${esc(turno('M',1))}"></div><div><label>Pomeriggio (primo turno)</label><input id="g_op" value="${esc(turno('P',1))}"></div></div>
     <button class="btn full" onclick="addDays()">Aggiungi</button></div>`;
   if(S.draftDays)h+=`<div class="banner warn">Modifiche non ancora salvate. <button class="btn sm" onclick="saveDays()">Salva ora</button></div>`;
   h+=`<div class="card"><h2>Mezze giornate</h2><p class="muted">Per ogni mezza giornata indica chi esce in servizio e quanti appuntamenti può prendere. Adunanze, mezze giornate libere e altri impegni si inseriscono nella scheda <b>Eventi</b>.</p>`;
@@ -840,7 +842,7 @@ function admDays(){
     v.eventi.filter(e=>e.date===day.date&&(e.quando==='G'||e.quando==='E')).forEach(e=>h+=eventHtml(e));
     for(const[k,label]of SLOTS){const s=day.slots[k]||{};
       h+=`<div class="slotedit"><b>${label}</b>
-      <div class="row2"><div><label>Orario</label><input value="${esc(s.orario||'')}" placeholder="9:30" oninput="dd(${i},'${k}','orario',this.value)"></div>
+      <div class="row2"><div><label>Orario (primo turno)</label><input value="${esc(s.orario||'')}" placeholder="9:30" oninput="dd(${i},'${k}','orario',this.value)"></div>
       <div><label>Luogo d'incontro</label><input value="${esc(s.luogo||'')}" placeholder="es. Sala del Regno" oninput="dd(${i},'${k}','luogo',this.value)"></div></div>
       <label>Note (facoltative)</label><input value="${esc(s.info||'')}" placeholder="es. testimonianza pubblica" oninput="dd(${i},'${k}','info',this.value)">`;
       for(const p of persList(v)){const ps=s[p]||{},n=slotBookings(v,day.date,k,p).length,ev=blockingEvent(v,day.date,k,p);
@@ -1506,6 +1508,13 @@ function admSettings(){
     <div class="actions"><button class="btn sm" onclick="copy(inviteMsg(inviteLink(true)))">Copia messaggio</button><button class="btn sm sec" onclick="copy(inviteLink(true))">Copia solo il link</button>
     <a class="btn sm ok" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Invia su WhatsApp</a>
     <button class="btn sm sec" onclick="copy(inviteLink(false))">Link senza password</button></div></div>
+  <div class="card"><h2>Orari dei turni</h2>
+    <p class="muted">Il primo turno è l'orario di chi prenota per primo; il secondo turno quello di chi prenota dopo. Se in una mezza giornata è previsto <b>un solo appuntamento</b>, vale solo il primo turno.</p>
+    <div class="row2"><div><label>Mattina · primo turno</label><input id="tu_M1" value="${esc(turno('M',1))}" placeholder="9:30"></div><div><label>Mattina · secondo turno</label><input id="tu_M2" value="${esc(turno('M',2))}" placeholder="10:45"></div></div>
+    <div class="row2"><div><label>Pomeriggio · primo turno</label><input id="tu_P1" value="${esc(turno('P',1))}" placeholder="15:30"></div><div><label>Pomeriggio · secondo turno</label><input id="tu_P2" value="${esc(turno('P',2))}" placeholder="17:30"></div></div>
+    <label class="chk" style="margin-top:12px"><input type="checkbox" id="tu_all"> Applica il primo turno anche ai giorni già inseriti della visita attiva</label>
+    <p class="muted">Con l'adunanza con i pionieri il primo turno resta 1 ora dopo l'inizio dell'adunanza. Le prenotazioni già fatte mantengono l'orario già comunicato.</p>
+    <button class="btn full" onclick="saveTurni()">Salva orari</button></div>
   <div class="card"><h2>Regole di prenotazione</h2>
     <label>Titolo dell'app</label><input id="st_tit" value="${esc(st.titolo)}">
     <label>Congregazione</label><input id="st_cong" value="${esc(st.congregazione)}">
@@ -1566,6 +1575,18 @@ async function saveTg(){const n=tgVals();if(n.on&&(!n.token||!/^-?\d+$/.test(n.c
   if(await mutate('Notifiche',d=>{d.settings.notifyTg=n;}))toast(n.on?'Notifiche Telegram attive ✓':'Notifiche Telegram disattivate');}
 function testTg(){const n=tgVals();if(!n.token||!/^-?\d+$/.test(n.chatId))return toast('Inserisci token e ID','err');
   tgSend(n,'✅ Prova: le notifiche dell\'app '+(S.data.settings.titolo||'Visita del sorvegliante')+' funzionano.');toast('Messaggio di prova inviato: controlla Telegram');}
+async function saveTurni(){
+  const t={},norm=x=>{const m=String(x||'').trim().match(/^(\d{1,2})\s*[:.,h]\s*(\d{2})$/);return m&&+m[1]<24&&+m[2]<60?(+m[1])+':'+m[2]:null;};
+  for(const k of ['M1','M2','P1','P2']){const v=norm($('#tu_'+k).value);if(!v)return toast('Scrivi gli orari così: 9:30','err');t[k]=v;}
+  if(tmin(t.M2)<=tmin(t.M1)||tmin(t.P2)<=tmin(t.P1))return toast('Il secondo turno deve essere dopo il primo','err');
+  const all=$('#tu_all').checked, vid=S.data.attiva;
+  if(await mutate('Orari dei turni',d=>{
+    // le prenotazioni senza orario salvato lo fissano ora, così non cambiano per chi le ha già ricevute
+    d.visite.forEach(v=>v.bookings.forEach(b=>{if(!b.ora){const x=bTime(v,b);if(x)b.ora=x;}}));
+    d.settings.turni=t;
+    if(all){const v=d.visite.find(x=>x.id===vid);if(v)v.days.forEach(day=>{if(day.slots.M)day.slots.M.orario=t.M1;if(day.slots.P)day.slots.P.orario=t.P1;});}
+  }))toast('Orari salvati ✓');
+}
 async function saveSettings(){
   const v={titolo:$('#st_tit').value.trim()||'Visita del sorvegliante',congregazione:$('#st_cong').value.trim(),
     capDefault:Math.max(1,Math.min(20,parseInt($('#st_cap').value)||1)),capMoglie:Math.max(1,Math.min(20,parseInt($('#st_capm').value)||1)),maxPerUser:Math.max(0,Math.min(20,parseInt($('#st_max').value)||0)),

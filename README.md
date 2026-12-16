@@ -22,7 +22,7 @@ App per prenotare le uscite in servizio con il sorvegliante di circoscrizione du
 - **Riepilogo**: invio, uno dopo l'altro, della conferma con il link per il calendario a chi ha già un appuntamento (anche quando la prenotazione la inserisce l'amministratore); programma completo con eventi, telefoni, motivi e studi, e **PDF degli appuntamenti** in una pagina A4 verticale (un riquadro per il sorvegliante e uno per la moglie) da scaricare, stampare o condividere, da copiare o mandare su WhatsApp al sorvegliante. Mostra anche chi non ha ancora prenotato
 - **Visite**: dati del sorvegliante e della moglie (nome e telefono), apertura e chiusura delle prenotazioni, creazione di una **nuova visita**. La precedente va nello storico; può copiare orari, luoghi ed eventi
 - **Storico**: tutte le visite passate, le uscite di ogni fratello ed export in Excel (CSV)
-- **Impostazioni**: testo del messaggio di invito modificabile (con {nome}, {link}, {password}…); notifiche all'amministratore su Telegram (con un bot personale creato con @BotFather) per ogni prenotazione, modifica o annullamento; link di invito, numero di appuntamenti predefinito, uscite massime per fratello, password, token GitHub
+- **Impostazioni**: orari del primo e del secondo turno (mattina e pomeriggio; con un solo appuntamento vale solo il primo); testo del messaggio di invito modificabile (con {nome}, {link}, {password}…); notifiche all'amministratore su Telegram (con un bot personale creato con @BotFather) per ogni prenotazione, modifica o annullamento; link di invito, numero di appuntamenti predefinito, uscite massime per fratello, password, token GitHub
 
 ## Installazione come app sul telefono
 
