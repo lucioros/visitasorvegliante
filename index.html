@@ -220,6 +220,12 @@ function validKeys(v){const set=new Set();v.days.forEach(day=>SLOTS.forEach(([k]
 const bKey=b=>b.date+'|'+b.slot+'|'+(b.con||'S');
 const tmin=t=>{const m=String(t||'').match(/(\d{1,2})\s*[:.,h]\s*(\d{2})?/);return m?(+m[1])*60+(+(m[2]||0)):null;};
 const evAfter=(e,s)=>{const a=tmin(e.orario),b=tmin(s?.orario);return a!=null&&b!=null&&a>b;}; // evento che inizia dopo l'incontro per il servizio
+const fmtMin=m=>Math.floor(m/60)+':'+String(m%60).padStart(2,'0');
+/* orario dell'appuntamento: se in quella mezza giornata c'è l'adunanza con i pionieri, 1 ora dopo il suo inizio */
+function apptTime(v,date,k,p,s){
+  const e=v.eventi.find(e=>e.tipo==='pionieri'&&e.date===date&&e.quando===k&&(e.chi||[]).includes(p)&&tmin(e.orario)!=null);
+  return e?fmtMin(tmin(e.orario)+60):(s?.orario||'');
+}
 const telOk=t=>String(t||'').replace(/\D/g,'').length>=6;
 function visitRange(v){const ds=sortedDays(v);if(!ds.length)return'nessun giorno';const a=ds[0].date,b=ds[ds.length-1].date;return a===b?fmtShort(a):fmtShort(a)+' – '+fmtShort(b);}
 
@@ -345,7 +351,7 @@ function header(){
 }
 function unsavedOk(){return !S.draftDays||confirm('Ci sono modifiche ai giorni non salvate. Uscire comunque?');}
 function go(v){if(!unsavedOk())return;S.draftDays=null;S.imp=null;S.view=v;render();scrollTo(0,0);refresh(true);}
-function setTab(t){if(t!==S.tab&&!unsavedOk())return;S.draftDays=null;S.imp=null;S.hg=null;S.invDraft=null;S.invOpen=false;S.freeOpen=false;S.tab=t;render();scrollTo(0,0);refresh(true);}
+function setTab(t){if(t!==S.tab&&!unsavedOk())return;S.draftDays=null;S.imp=null;S.hg=null;S.invDraft=null;S.invOpen=false;S.freeOpen=false;S.freeDraft=null;S.postiTplDraft=null;S.postiOpen=false;S.tab=t;render();scrollTo(0,0);refresh(true);}
 function render(){
   header();
   if(!S.data)return;
@@ -474,7 +480,7 @@ function notifyAdmin(kind,b){
   const v=V(); if(!v||!b)return;
   const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
   const head={new:'📅 *Nuova prenotazione*',edit:'✏️ *Prenotazione modificata*',del:'❌ *Prenotazione annullata*'}[kind];
-  let t=`${head}\n${b.userName||userName(S.data,b)}${b.tel?' – '+b.tel:''}\n${fmtDay(b.date)} · ${slotName(b.slot)}${s.orario?' ore '+s.orario:''}\n${conLabel(v,b.con)}`;
+  let t=`${head}\n${b.userName||userName(S.data,b)}${b.tel?' – '+b.tel:''}\n${fmtDay(b.date)} · ${slotName(b.slot)}${apptTime(v,b.date,b.slot,b.con,s)?' ore '+apptTime(v,b.date,b.slot,b.con,s):''}\n${conLabel(v,b.con)}`;
   if(kind!=='del'&&detailText(b))t+=`\n${detailText(b)}`;
   if(S.user&&b.userId!==S.user.id)t+=`\n(inserita da ${S.user.name})`;
   sendNotify(t);
@@ -530,7 +536,7 @@ function renderSheet(){
   const hasStudi=sh.motivi.includes('studi');
   if(hasStudi&&!sh.studi.length)sh.studi.push({pub:'',lez:'',par:''});
   let h=`<h2>${sh.mode==='new'?'Prenota':'Modifica'} l'uscita</h2>
-  <p><b>${esc(fmtDay(sh.date))}</b> · ${slotName(sh.k)}${s.orario?' · ore '+esc(s.orario):''}</p>
+  <p><b>${esc(fmtDay(sh.date))}</b> · ${slotName(sh.k)}${apptTime(v,sh.date,sh.k,sh.p,s)?' · ore '+esc(apptTime(v,sh.date,sh.k,sh.p,s)):''}</p>
   <p><span class="pill">${esc(conLabel(v,sh.p))}</span></p>
   ${s.luogo?`<p class="muted">📍 ${esc(s.luogo)}</p>`:''}${other?`<p>Per: <b>${esc(who)}</b></p>`:''}
   <label>${other?'Numero di telefono di '+esc(who):'Il tuo numero di telefono'}</label>
@@ -625,7 +631,7 @@ function renderHome(){
   <p class="muted">${esc(v.nome||'')}${v.sorvegliante?' · sorvegliante: '+esc(v.sorvegliante):''}${v.conMoglie&&v.moglie?' e '+esc(v.moglie):''}</p>`;
   if(mine.length){
     h+=`<p>Le tue uscite:</p><ul class="who">${mine.map(b=>{const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
-      return `<li style="align-items:flex-start"><span><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${s.orario?' · ore '+esc(s.orario):''}<br><span class="muted">${esc(conLabel(v,b.con))}</span>${s.luogo?'<br><span class="muted">📍 '+esc(s.luogo)+'</span>':''}<br>${detailHtml(b,true)}</span>
+      return `<li style="align-items:flex-start"><span><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${apptTime(v,b.date,b.slot,b.con,s)?' · ore '+esc(apptTime(v,b.date,b.slot,b.con,s)):''}<br><span class="muted">${esc(conLabel(v,b.con))}</span>${s.luogo?'<br><span class="muted">📍 '+esc(s.luogo)+'</span>':''}<br>${detailHtml(b,true)}</span>
       <button class="btn sm sec" onclick="openEdit('${b.id}')">Modifica</button></li>`;}).join('')}</ul>`;
   }else h+=`<p>Non hai ancora prenotato. Scegli qui sotto una mezza giornata libera.</p>`;
   if(max>0)h+=`<p class="muted">${max===1?'Ognuno può prenotare una sola uscita.':`Ognuno può prenotare fino a ${max} uscite.`}</p>`;
@@ -643,14 +649,16 @@ function renderHome(){
       if(!ps.some(x=>x.on)){
         h+=`<div class="slot off"><div class="top"><span class="name">${label}</span><span class="pill off">Nessun appuntamento</span></div>${evs.map(eventHtml).join('')}</div>`;continue;}
       const isMine=slotBookings(v,day.date,k).some(b=>b.userId===me.id);
-      h+=`<div class="slot${isMine?' mine':''}"><div class="top"><span class="name">${label}${s.orario?' · '+esc(s.orario):''}</span></div>`;
+      const times=[...new Set(ps.filter(x=>x.on).map(x=>apptTime(v,day.date,k,x.p,s)))], oneT=times.length===1?times[0]:'';
+      h+=`<div class="slot${isMine?' mine':''}"><div class="top"><span class="name">${label}${oneT?' · '+esc(oneT):''}</span></div>`;
       if(s.luogo)h+=`<p class="muted">📍 ${esc(s.luogo)}</p>`;
       if(s.info)h+=`<p class="muted">${esc(s.info)}</p>`;
       h+=evs.filter(e=>!evAfter(e,s)).map(eventHtml).join('');
       for(const x of ps){
         if(!x.on){ if(v.conMoglie)h+=`<p class="muted" style="margin-top:10px">${esc(conLabel(v,x.p))}: nessun appuntamento</p>`; continue; }
         const list=slotBookings(v,day.date,k,x.p),cap=persCap(d,s,x.p),free=cap-list.length;
-        h+=`<div class="pblock"><div class="top"><b style="font-size:15px">${esc(conLabel(v,x.p))}</b>${free<=0?'<span class="pill full">Completo</span>':`<span class="pill free">${free===1?'1 libero':free+' liberi'}</span>`}</div>`;
+        const pt=apptTime(v,day.date,k,x.p,s);
+        h+=`<div class="pblock"><div class="top"><b style="font-size:15px">${esc(conLabel(v,x.p))}${!oneT&&pt?' · ore '+esc(pt):''}</b>${free<=0?'<span class="pill full">Completo</span>':`<span class="pill free">${free===1?'1 libero':free+' liberi'}</span>`}</div>`;
         const show=st.mostraNomi||adm;
         if(list.length){
           h+=`<ul class="who">${list.map(b=>{const mineB=b.userId===me.id;
@@ -945,37 +953,73 @@ function markAppInstalled(){
 }
 
 /* --- Prospetto dei posti ancora liberi da mandare su WhatsApp --- */
-function freeText(){
-  const d=S.data, v=V(d); if(!v)return'';
-  const today=todayStr(), me=S.user;
-  let t=`*${v.nome||d.settings.titolo}*${d.settings.congregazione?'\n'+d.settings.congregazione:''}\n\nCi sono ancora posti liberi per uscire in servizio:\n`;
+const DEFAULT_POSTI=`*{visita}*
+{congregazione}
+
+Ci sono ancora posti liberi per uscire in servizio:
+{posti}
+
+✅ Puoi prenotare direttamente con l'app:
+{link}
+
+📲 Per installarla sul telefono:
+• iPhone: apri il link con Safari (se si apre dentro WhatsApp tocca ⋯ e poi "Apri in Safari"), tocca il pulsante Condividi e scegli "Aggiungi alla schermata Home". Se l'app ti chiede la password della congregazione, è: {password}
+• Android: apri il link con Chrome e tocca "Installa" (oppure menu ⋮ → "Installa app").
+
+☎️ Se non hai ancora installato l'app o non riesci a farlo, comunicami l'appuntamento per telefono o con un messaggio WhatsApp: {contatto}.`;
+function postiList(){
+  const d=S.data, v=V(d), today=todayStr(); let t='';
   for(const p of persList(v)){
     t+=`\n*${conLabel(v,p)}*\n`; let n=0;
     for(const day of sortedDays(v)){ if(day.date<today)continue;
       const parts=[];
       for(const[k,label]of SLOTS){const s=day.slots[k];if(!available(v,day,k,p))continue;
         const fr=persCap(d,s,p)-slotBookings(v,day.date,k,p).length; if(fr<=0)continue;
-        parts.push(`${label.toLowerCase()}${s.orario?' ore '+s.orario:''} (${fr===1?'1 posto':fr+' posti'})`);}
+        const tt=apptTime(v,day.date,k,p,s);
+        parts.push(`${label.toLowerCase()}${tt?' ore '+tt:''} (${fr===1?'1 posto':fr+' posti'})`);}
       if(parts.length){t+=`• ${fmtDay(day.date)}: ${parts.join(', ')}\n`;n++;}
     }
     if(!n)t+='• tutti i posti sono già occupati\n';
   }
-  const link=inviteLink(true), pw=lsGet(LS_PW)||'';
-  t+=`\n✅ Puoi prenotare direttamente con l'app:\n${link}\n\n📲 Per installarla sul telefono:\n• iPhone: apri il link con Safari (se si apre dentro WhatsApp tocca ⋯ e poi "Apri in Safari"), tocca il pulsante Condividi e scegli "Aggiungi alla schermata Home". Se l'app ti chiede la password della congregazione, è: ${pw}\n• Android: apri il link con Chrome e tocca "Installa" (oppure menu ⋮ → "Installa app").\n`;
-  t+=`\n☎️ Se non hai ancora installato l'app o non riesci a farlo, comunicami l'appuntamento per telefono o con un messaggio WhatsApp${me.tel?`: ${me.name} – ${me.tel}`:` a ${me.name}`}.`;
-  return t;
+  return t.replace(/\n$/,'');
+}
+function fillPosti(tpl){
+  const d=S.data, v=V(d), me=S.user;
+  let t=String(tpl||'').trim()?String(tpl):DEFAULT_POSTI;
+  if(!/\{posti\}/i.test(t))t=t.replace(/\s*$/,'')+'\n{posti}';
+  return t.replace(/\{posti\}/gi,postiList()).replace(/\{link\}/gi,inviteLink(true)).replace(/\{password\}/gi,lsGet(LS_PW)||'')
+    .replace(/\{visita\}/gi,v.nome||d.settings.titolo).replace(/\{congregazione\}/gi,d.settings.congregazione||'')
+    .replace(/\{sorvegliante\}/gi,v.sorvegliante||'').replace(/\{moglie\}/gi,v.moglie||'')
+    .replace(/\{contatto\}/gi,me.tel?`${me.name} – ${me.tel}`:me.name).replace(/\n{3,}/g,'\n\n');
+}
+function freeText(){return S.freeDraft??fillPosti(S.data.settings.postiTesto);}
+function postiTplCurrent(){return S.postiTplDraft??(S.data.settings.postiTesto||DEFAULT_POSTI);}
+async function savePostiTpl(reset){
+  if(reset&&!confirm('Ripristinare il testo originale del prospetto?'))return;
+  let t=reset?'':String(S.postiTplDraft??$('#posti_tpl').value);
+  if(t.trim()===DEFAULT_POSTI.trim())t='';
+  if(await mutate('Testo prospetto',d=>{if(t)d.settings.postiTesto=t;else delete d.settings.postiTesto;})){S.postiTplDraft=null;S.freeDraft=null;render();toast(reset?'Testo originale ripristinato':'Testo del prospetto salvato ✓');}
 }
 function freeCard(){
   const v=V(); if(!v)return'';
-  const open=S.freeOpen, txt=open?freeText():'';
-  return `<div class="card"><h2>Prospetto dei posti liberi</h2>
+  const open=S.freeOpen;
+  let h=`<div class="card"><h2>Prospetto dei posti liberi</h2>
     <p class="muted">Crea un messaggio da incollare su WhatsApp con i giorni ancora liberi, divisi tra sorvegliante${v.conMoglie?' e moglie':''}, il link per installare l'app e come contattarti.</p>
-    ${!S.user.tel?`<div class="banner warn">Il tuo numero non è inserito: aggiungilo dalla tua <b>Scheda</b> qui sotto, così compare nel messaggio.</div>`:''}
-    ${open?`<pre class="mono" style="white-space:pre-wrap">${esc(txt)}</pre>
-      <div class="actions"><button class="btn sm" onclick="copy(freeText())">Copia</button>
-      <a class="btn sm ok" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">Invia su WhatsApp</a>
-      <button class="btn sm sec" onclick="S.freeOpen=false;render()">Chiudi</button></div>`
-    :`<button class="btn full" onclick="S.freeOpen=true;render()">📋 Crea il prospetto dei posti liberi</button>`}</div>`;
+    ${!S.user.tel?`<div class="banner warn">Il tuo numero non è inserito: aggiungilo dalla tua <b>Scheda</b> qui sotto, così compare nel messaggio.</div>`:''}`;
+  if(!open)return h+`<button class="btn full" onclick="S.freeOpen=true;S.freeDraft=null;render()">📋 Crea il prospetto dei posti liberi</button></div>`;
+  h+=`<p class="muted">Puoi correggere il messaggio qui sotto prima di inviarlo.</p>
+    <textarea id="free_txt" style="min-height:320px;font-size:14px" oninput="S.freeDraft=this.value">${esc(freeText())}</textarea>
+    <div class="actions"><button class="btn sm" onclick="copy($('#free_txt').value)">Copia</button>
+    <a class="btn sm ok" href="#" target="_blank" rel="noopener" onclick="this.href='https://wa.me/?text='+encodeURIComponent($('#free_txt').value)">Invia su WhatsApp</a>
+    <button class="btn sm sec" onclick="S.freeDraft=null;render()">Rigenera</button>
+    <button class="btn sm sec" onclick="S.freeOpen=false;S.freeDraft=null;render()">Chiudi</button></div>
+    ${S.freeDraft!=null?'<p class="muted">Hai modificato il messaggio: “Rigenera” lo ricrea con i posti aggiornati.</p>':''}
+    <details style="margin-top:12px"${S.postiTplDraft!=null||S.postiOpen?' open':''} ontoggle="S.postiOpen=this.open"><summary><b>Modifica il testo base (resta salvato)</b></summary>
+      <p class="muted" style="margin-top:8px">Parole che vengono sostituite da sole: <code>{posti}</code> elenco dei posti liberi · <code>{link}</code> · <code>{password}</code> · <code>{contatto}</code> il tuo nome e telefono · <code>{visita}</code> · <code>{congregazione}</code> · <code>{sorvegliante}</code> · <code>{moglie}</code></p>
+      <textarea id="posti_tpl" style="min-height:240px;font-size:14px" oninput="S.postiTplDraft=this.value">${esc(postiTplCurrent())}</textarea>
+      <div class="actions"><button class="btn sm" onclick="savePostiTpl(false)">Salva testo base</button><button class="btn sm sec" onclick="savePostiTpl(true)">Ripristina testo originale</button></div>
+    </details></div>`;
+  return h;
 }
 function inviteAllCard(){
   const us=S.data.users.filter(u=>u.id!==S.user.id);
@@ -1054,10 +1098,12 @@ function visitText(d,v,withDetails){
     for(const[k,label]of SLOTS){const s=day.slots[k];if(!s)continue;
       const evs=v.eventi.filter(e=>e.date===day.date&&e.quando===k);
       const ps=persList(v).filter(p=>available(v,day,k,p));
-      t+=`${label}${s.orario&&ps.length?' ore '+s.orario:''}${s.luogo&&ps.length?' – '+s.luogo:''}${ps.length||evs.length?'':': nessun appuntamento'}\n`;
+      const t0=ps.length?apptTime(v,day.date,k,ps[0],s):'';
+      t+=`${label}${t0?' ore '+t0:''}${s.luogo&&ps.length?' – '+s.luogo:''}${ps.length||evs.length?'':': nessun appuntamento'}\n`;
       evs.filter(e=>!evAfter(e,s)).forEach(e=>t+='  '+evLine(e)+'\n');
       for(const p of ps){const list=slotBookings(v,day.date,k,p),cap=persCap(d,s,p),fr=cap-list.length;
-        t+=`  ${v.conMoglie?conLabel(v,p):'Appuntamenti'}${fr>0?` [${fr===1?'1 posto libero':fr+' posti liberi'}]`:''}:\n`;
+        const tp=apptTime(v,day.date,k,p,s);
+        t+=`  ${v.conMoglie?conLabel(v,p):'Appuntamenti'}${tp!==t0&&tp?' ore '+tp:''}${fr>0?` [${fr===1?'1 posto libero':fr+' posti liberi'}]`:''}:\n`;
         list.forEach(b=>{const tel=withDetails?userTel(d,b):'';t+=`    • ${userName(d,b)}${tel?' ('+tel+')':''}${withDetails&&detailText(b)?' – '+detailText(b):''}\n`;});
         if(!list.length)t+='    • nessuno\n';}
       evs.filter(e=>evAfter(e,s)).forEach(e=>t+='  '+evLine(e)+'\n');
@@ -1115,7 +1161,7 @@ function pdfColumn(d,v,p){ // righe del riquadro di una persona
       const av=available(v,day,k,p);
       ev.filter(e=>!av||!evAfter(e,s)).forEach(e=>{L.push(evL(e));n++;});
       if(!av)continue;
-      L.push({t:'slot',s:`${label}${s.orario?' ore '+s.orario:''}${s.luogo?' - '+s.luogo:''}`});n++;
+      L.push({t:'slot',s:`${label}${apptTime(v,day.date,k,p,s)?' ore '+apptTime(v,day.date,k,p,s):''}${s.luogo?' - '+s.luogo:''}`});n++;
       const list=slotBookings(v,day.date,k,p);
       if(!list.length)L.push({t:'none',s:'nessun appuntamento'});
       list.forEach(b=>{
@@ -1274,7 +1320,7 @@ function downloadCsv(){
   const rows=[['Visita','Sorvegliante','Data','Mezza giornata','Orario','Luogo','Con','Fratello/Sorella','Telefono','Servizio di campo','Visite ulteriori','Studi biblici','Pubblicazione','Lezione','Paragrafo','Note','Prenotato il']];
   d.visite.forEach(v=>[...v.bookings].sort((a,b)=>(a.date+a.slot).localeCompare(b.date+b.slot)).forEach(b=>{
     const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{},m=b.motivi||[],st=b.studi?.length?b.studi:[{}];
-    st.forEach(x=>rows.push([v.nome,v.sorvegliante,b.date,slotName(b.slot),s.orario,s.luogo,b.con==='M'?'Moglie':'Sorvegliante',userName(d,b),userTel(d,b),m.includes('campo')?'sì':'',m.includes('ulteriori')?'sì':'',m.includes('studi')?'sì':'',x.pub,x.lez,x.par,b.note,(b.at||'').slice(0,10)]));}));
+    st.forEach(x=>rows.push([v.nome,v.sorvegliante,b.date,slotName(b.slot),apptTime(v,b.date,b.slot,b.con,s),s.luogo,b.con==='M'?'Moglie':'Sorvegliante',userName(d,b),userTel(d,b),m.includes('campo')?'sì':'',m.includes('ulteriori')?'sì':'',m.includes('studi')?'sì':'',x.pub,x.lez,x.par,b.note,(b.at||'').slice(0,10)]));}));
   const csv='﻿'+rows.map(r=>r.map(q).join(';')).join('\r\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='storico-visite-sorvegliante-'+todayStr()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
