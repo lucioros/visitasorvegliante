@@ -1567,8 +1567,12 @@ async function checkDataRepo(t){
   const j=await r.json();
   if(j.private)throw new Error(`Il repository ${S.gh.dataRepo} deve essere pubblico (i dati sono cifrati)`);
   if(j.permissions&&!j.permissions.push)throw new Error('Il token non ha il permesso di scrittura (Contents: Read and write)');
-  const a=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}`,{headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+t},cache:'no-store'});
-  if(a.ok){const aj=await a.json();if(aj.permissions?.push)throw new Error(`Questo token può modificare anche il repository dell'app (${S.gh.repo}). Creane uno con accesso SOLO a ${S.gh.dataRepo}.`);}
+  // GitHub, per i repository pubblici, indica i permessi dell'account e non del token: si prova quindi a
+  // cancellare nel repository dell'app un file che non esiste. Senza permesso di scrittura la risposta è 403.
+  const a=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}/contents/__controllo-token-non-esiste__.txt`,{method:'DELETE',
+    headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+t,'Content-Type':'application/json'},
+    body:JSON.stringify({message:'controllo token',sha:'0000000000000000000000000000000000000000'})});
+  if(a.status!==403&&a.status!==401)throw new Error(`Questo token può modificare anche il repository dell'app (${S.gh.repo}). Creane uno con accesso SOLO a ${S.gh.dataRepo}.`);
 }
 async function migrateData(){
   const t=$('#mg_tok').value.trim(); if(!t)return toast('Incolla il nuovo token','err');
