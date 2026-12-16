@@ -599,6 +599,9 @@ function renderSheet(){
   h+=`<label style="margin-top:16px">Note (facoltative)</label>
   <textarea placeholder="es. porto la macchina, appuntamento alle 10 con…" oninput="S.sheet.note=this.value">${esc(sh.note)}</textarea>
   <button class="btn ok full" onclick="shSave()">${sh.mode==='new'?'Conferma prenotazione':'Salva modifiche'}</button>
+  ${sh.mode==='edit'?(()=>{const b=V().bookings.find(x=>x.id===sh.id);if(!b)return'';return sh.userId===S.user.id
+      ?`<a class="btn sec full" href="${esc(calLink(b))}" target="_blank" rel="noopener">📅 Aggiungi al mio calendario</a>`
+      :`<p style="margin-top:14px"><b>Conferma con il calendario</b> · <span class="muted">${esc(confState(b))}</span></p>${confButtons(b,'')}`;})():''}
   ${sh.mode==='edit'?`<button class="btn danger full" onclick="unbook('${sh.id}')">Annulla la prenotazione</button>`:''}
   <button class="btn sec full" onclick="closeSheet()">Chiudi</button>`;
   $('#sheet').innerHTML=h; $('#sheetbg').classList.add('show');
@@ -637,7 +640,7 @@ async function shSave(){
     });
   }
   if(ok){closeSheet();toast(sh.mode==='new'?'Prenotazione confermata ✓':'Modifiche salvate ✓');
-    const nb=V().bookings.filter(x=>x.userId===sh.userId&&x.date===sh.date&&x.slot===sh.k).pop(); if(nb)notifyAdmin(sh.mode==='new'?'new':'edit',nb);}
+    const nb=V().bookings.filter(x=>x.userId===sh.userId&&x.date===sh.date&&x.slot===sh.k).pop(); if(nb){notifyAdmin(sh.mode==='new'?'new':'edit',nb);afterBook(nb,sh.mode);}}
   else if(sh.mode==='new'&&S.data&&canBook(S.data,sh.userId,sh.date,sh.k,sh.p,asAdmin))closeSheet();
 }
 function detailHtml(b,withTel){
@@ -658,6 +661,75 @@ function eventHtml(e){
   <br><span class="muted">${e.quando==='G'?'Tutto il giorno · ':e.quando==='E'?'Sera · ':''}${esc(chiText(e))}${e.note?' · '+esc(e.note):''}</span></div>`;
 }
 
+
+/* ---------- calendario: link alla pagina cal.html con l'appuntamento (promemoria la sera prima alle 20) ---------- */
+function calLink(b){
+  const v=V(), s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
+  const parts=[(b.motivi||[]).map(motivoName).join(', ')];
+  (b.studi||[]).forEach(x=>parts.push('Studio: '+x.pub+(x.lez?', lezione '+x.lez:'')+(x.par?', paragrafo '+x.par:'')));
+  if(b.note)parts.push('Note: '+b.note);
+  const ev={t:'Servizio '+conLabel(v,b.con).replace(/^Con/,'con'),d:b.date,h:apptTime(v,b.date,b.slot,b.con,s)||(b.slot==='M'?'9:30':'15:30'),l:s.luogo||'',x:parts.filter(Boolean).join('\n'),a:'20:00',u:120};
+  return location.origin+location.pathname.replace(/[^/]*$/,'')+'cal.html#e='+b64url(JSON.stringify(ev));
+}
+function confirmText(b){
+  const v=V(), s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{}, u=S.data.users.find(x=>x.id===b.userId)||{name:userName(S.data,b)};
+  const t=apptTime(v,b.date,b.slot,b.con,s);
+  return `Ciao ${firstName(u)}! Ti confermo l'uscita in servizio:
+📅 ${fmtDay(b.date)} · ${slotName(b.slot)}${t?' ore '+t:''}
+👤 ${conLabel(v,b.con)}${s.luogo?'\n📍 '+s.luogo:''}
+
+Aggiungila al tuo calendario (con promemoria la sera prima alle 20:00):
+${calLink(b)}`;
+}
+function confWa(b){const u=S.data.users.find(x=>x.id===b.userId);const tel=userTel(S.data,b)||u?.tel;return tel?`https://wa.me/${waNum(tel)}?text=${encodeURIComponent(confirmText(b))}`:'';}
+function confTg(b){const l=calLink(b);return `https://t.me/share/url?url=${encodeURIComponent(l)}&text=${encodeURIComponent(confirmText(b).replace(l,'(link qui sopra)'))}`;}
+S.pendConf=[];
+function markConf(id,via){const b=V().bookings.find(x=>x.id===id);if(b)b.conf={via,at:new Date().toISOString()};S.pendConf.push({id,via,at:new Date().toISOString()});flushConf();}
+async function flushConf(){
+  if(S.confFlushing)return;S.confFlushing=true;
+  try{while(S.pendConf.length){if(S.busy){await sleep(500);continue;}
+    const batch=S.pendConf.splice(0), vid=S.data.attiva;
+    const ok=await mutate('Conferma inviata',d=>{const v=d.visite.find(x=>x.id===vid);if(!v)return'x';batch.forEach(c=>{const b=v.bookings.find(x=>x.id===c.id);if(b)b.conf={via:c.via,at:c.at};});},{quiet:true});
+    if(!ok){S.pendConf.unshift(...batch);await sleep(3000);}}}finally{S.confFlushing=false;}
+}
+function confButtons(b,after){
+  const wa=confWa(b);
+  return `<div class="actions">${wa?`<a class="btn sm ok" href="${esc(wa)}" target="_blank" rel="noopener" onclick="markConf('${b.id}','wa');${after||''}">WhatsApp</a>`:'<span class="muted">Nessun telefono</span>'}
+    <a class="btn sm" style="background:#229ed9" href="${esc(confTg(b))}" target="_blank" rel="noopener" onclick="markConf('${b.id}','tg');${after||''}">Telegram</a></div>`;
+}
+const confState=b=>b.conf?`Conferma inviata il ${new Date(b.conf.at).toLocaleDateString('it-IT',{day:'numeric',month:'short'})} (${viaName(b.conf.via)})`:'Conferma non ancora inviata';
+/* dopo il salvataggio di una prenotazione */
+function afterBook(b,mode){
+  if(!b)return;
+  const v=V(), s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{}, t=apptTime(v,b.date,b.slot,b.con,s), mine=b.userId===S.user.id;
+  S.sheet={mode:'info'};
+  $('#sheet').innerHTML=`<h2>✅ ${mode==='new'?(mine?'Prenotazione confermata':'Prenotazione inserita'):'Modifiche salvate'}</h2>
+    <p><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${t?' · ore '+esc(t):''}</p><p class="muted">${esc(conLabel(v,b.con))}${s.luogo?' · 📍 '+esc(s.luogo):''}</p>
+    ${mine?`<a class="btn ok full" href="${esc(calLink(b))}" target="_blank" rel="noopener">📅 Aggiungi al mio calendario</a>
+      <p class="muted">Con promemoria la sera prima alle 20:00.</p>`
+    :`<p style="margin-top:12px">Manda a <b>${esc(userName(S.data,b))}</b> la conferma con il link per il suo calendario:</p>${confButtons(b,'setTimeout(closeSheet,400)')}`}
+    <button class="btn sec full" onclick="closeSheet()">Chiudi</button>`;
+  $('#sheetbg').classList.add('show');
+}
+/* invio delle conferme a tutti quelli che hanno già un appuntamento */
+function confAll(onlyNew){
+  const today=todayStr(), v=V();
+  const list=[...v.bookings].filter(b=>b.date>=today&&b.userId!==S.user.id&&(!onlyNew||!b.conf)).sort((a,b)=>(a.date+a.slot+a.con).localeCompare(b.date+b.slot+b.con)).map(b=>b.id);
+  S.sheet={mode:'invite'}; S.conf={list,i:0,sent:0}; renderConfSeq();
+}
+function confNext(sent){S.conf.i++;if(sent)S.conf.sent++;setTimeout(renderConfSeq,400);}
+function renderConfSeq(){
+  if(!S.sheet||S.sheet.mode!=='invite'||!S.conf)return;
+  const q=S.conf,tot=q.list.length;let h=`<h2>Conferme con il calendario</h2>`;
+  if(q.i>=tot)h+=`<div class="banner ok">Finito! Conferme mandate: <b>${q.sent}</b> su ${tot}.</div><button class="btn full" onclick="S.conf=null;closeSheet();render()">Chiudi</button>`;
+  else{const b=V().bookings.find(x=>x.id===q.list[q.i]);if(!b){q.i++;return renderConfSeq();}
+    const v=V(),s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{},t=apptTime(v,b.date,b.slot,b.con,s);
+    h+=`<p class="muted">${q.i+1} di ${tot}</p><div style="height:6px;background:#e4ebf0;border-radius:3px;margin:6px 0 14px"><div style="height:6px;width:${Math.round(q.i/tot*100)}%;background:var(--ok);border-radius:3px"></div></div>
+      <p style="font-size:18px"><b>${esc(userName(S.data,b))}</b></p><p>${esc(fmtDay(b.date))} · ${slotName(b.slot)}${t?' ore '+esc(t):''}</p><p class="muted">${esc(conLabel(v,b.con))} · ${esc(confState(b))}</p>
+      ${confButtons(b,'confNext(true)')}
+      <button class="btn sec full" onclick="confNext(false)">Salta</button><button class="btn sec full" onclick="S.conf=null;closeSheet();render()">Interrompi</button>`;}
+  $('#sheet').innerHTML=h;$('#sheetbg').classList.add('show');
+}
 /* ---------- pagina delle prenotazioni (quella che vedono i fratelli) ---------- */
 function renderHome(){
   markAppInstalled();
@@ -675,7 +747,7 @@ function renderHome(){
   if(mine.length){
     h+=`<p>Le tue uscite:</p><ul class="who">${mine.map(b=>{const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};
       return `<li style="align-items:flex-start"><span><b>${esc(fmtDay(b.date))}</b> · ${slotName(b.slot)}${apptTime(v,b.date,b.slot,b.con,s)?' · ore '+esc(apptTime(v,b.date,b.slot,b.con,s)):''}<br><span class="muted">${esc(conLabel(v,b.con))}</span>${s.luogo?'<br><span class="muted">📍 '+esc(s.luogo)+'</span>':''}<br>${detailHtml(b,true)}</span>
-      <button class="btn sm sec" onclick="openEdit('${b.id}')">Modifica</button></li>`;}).join('')}</ul>`;
+      <span style="display:flex;flex-direction:column;gap:4px"><button class="btn sm sec" onclick="openEdit('${b.id}')">Modifica</button><a class="btn sm sec" href="${esc(calLink(b))}" target="_blank" rel="noopener">📅</a></span></li>`;}).join('')}</ul>`;
   }else h+=`<p>Non hai ancora prenotato. Scegli qui sotto una mezza giornata libera.</p>`;
   if(max>0)h+=`<p class="muted">${max===1?'Ognuno può prenotare una sola uscita.':`Ognuno può prenotare fino a ${max} uscite.`}</p>`;
   h+=`</div>`;
@@ -1173,6 +1245,9 @@ function admSummary(){
     <p class="muted">${MOTIVI.map(([k,l])=>`${l}: <b>${cnt[k]||0}</b>`).join(' · ')}</p>
     <pre class="mono" style="white-space:pre-wrap;margin-top:10px">${esc(txt)}</pre>
     <button class="btn full" style="margin:6px 0 4px" onclick="makePdf()">📄 Crea il PDF degli appuntamenti</button>
+    ${(()=>{const fut=v.bookings.filter(b=>b.date>=todayStr()&&b.userId!==S.user.id),nc=fut.filter(b=>!b.conf).length;
+      return `<button class="btn ok full" style="margin:4px 0" ${nc?'':'disabled'} onclick="confAll(true)">📅 Invia la conferma con il calendario a chi non l'ha ancora ricevuta (${nc})</button>
+      ${fut.length>nc?`<button class="btn sec full" style="margin:4px 0" onclick="confAll(false)">Invia di nuovo a tutti quelli con un appuntamento (${fut.length})</button>`:''}`;})()}
     <div class="actions"><button class="btn sm" onclick="copy(visitText(S.data,V(),true))">Copia</button>
     <a class="btn sm ok" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">WhatsApp</a>
     <button class="btn sm sec" onclick="copy(visitText(S.data,V(),false))">Copia senza telefoni e dettagli</button></div></div>

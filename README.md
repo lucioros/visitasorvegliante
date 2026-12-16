@@ -13,12 +13,13 @@ App per prenotare le uscite in servizio con il sorvegliante di circoscrizione du
 - Indicano il motivo, anche più di uno: *servizio di campo*, *visite ulteriori*, *studi biblici*
 - Per gli studi biblici indicano pubblicazione, lezione e paragrafo (anche più studi)
 - Possono modificare o annullare la propria prenotazione
+- Dopo la prenotazione possono aggiungerla al proprio calendario (iPhone, Google Calendar o file .ics) con promemoria la sera prima alle 20:00
 
 **Amministratore** (pulsante ⚙︎ Gestione)
 - **Giorni**: aggiunge i giorni della visita e indica per ogni mattina/pomeriggio orario, luogo, se escono il sorvegliante e la moglie e quanti appuntamenti può prendere ciascuno
 - **Eventi**: adunanza con i pionieri regolari, adunanza con anziani e servitori di ministero, mezza giornata libera o altri eventi, per mattina, pomeriggio, tutto il giorno o sera. Si indica chi partecipa. Nelle mezze giornate con l'adunanza con i pionieri l'orario degli appuntamenti di chi partecipa diventa 1 ora dopo l'inizio dell'adunanza. Gli eventi compaiono nel programma e nel PDF; gli appuntamenti dipendono solo dalla casella “esce” (per la mezza giornata libera la spunta viene tolta automaticamente)
 - **Fratelli**: crea il prospetto dei posti ancora liberi (sorvegliante e moglie) da mandare su WhatsApp con link e istruzioni, con testo modificabile; vede chi ha installato l'app, chi entra dal browser e chi non è mai entrato; manda l'invito con WhatsApp o Telegram a chi non è ancora stato invitato o a chi non ha ancora installato l'app (uno dopo l'altro) o a un singolo fratello dalla sua scheda; importa l'elenco dall'app *Gruppi di servizio* oppure lo scrive a mano, aggiunge o corregge i numeri di telefono (anche importandoli da un export di Hourglass, letto solo sul dispositivo), azzera un PIN e nomina altri amministratori
-- **Riepilogo**: programma completo con eventi, telefoni, motivi e studi, e **PDF degli appuntamenti** in una pagina A4 verticale (un riquadro per il sorvegliante e uno per la moglie) da scaricare, stampare o condividere, da copiare o mandare su WhatsApp al sorvegliante. Mostra anche chi non ha ancora prenotato
+- **Riepilogo**: invio, uno dopo l'altro, della conferma con il link per il calendario a chi ha già un appuntamento (anche quando la prenotazione la inserisce l'amministratore); programma completo con eventi, telefoni, motivi e studi, e **PDF degli appuntamenti** in una pagina A4 verticale (un riquadro per il sorvegliante e uno per la moglie) da scaricare, stampare o condividere, da copiare o mandare su WhatsApp al sorvegliante. Mostra anche chi non ha ancora prenotato
 - **Visite**: dati del sorvegliante e della moglie (nome e telefono), apertura e chiusura delle prenotazioni, creazione di una **nuova visita**. La precedente va nello storico; può copiare orari, luoghi ed eventi
 - **Storico**: tutte le visite passate, le uscite di ogni fratello ed export in Excel (CSV)
 - **Impostazioni**: testo del messaggio di invito modificabile (con {nome}, {link}, {password}…); notifiche all'amministratore su Telegram (con un bot personale creato con @BotFather) per ogni prenotazione, modifica o annullamento; link di invito, numero di appuntamenti predefinito, uscite massime per fratello, password, token GitHub
@@ -64,6 +65,7 @@ Consigliato su GitHub, nel repository `visitasorvegliante-dati`: *Settings → R
 |---|---|
 | `index.html` | L'applicazione |
 | `dati.json` | Nel repository `visitasorvegliante-dati`: dati cifrati, creati dall'app (non modificarlo a mano) |
+| `cal.html` | Pagina “Aggiungi al calendario” aperta dai link di conferma |
 | `sw.js`, `manifest.webmanifest` | Permettono di installare l'app sul telefono |
 | `icons/` | Icone dell'app |
 | `jspdf.umd.min.js` | Libreria jsPDF 4.2.1 (MIT) per creare i PDF |

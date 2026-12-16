@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f4e5f">
+<title>Aggiungi al calendario</title>
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<style>
+:root{--pri:#1f4e5f;--ok:#2e7d4f;--muted:#66727e;--line:#e1e6eb}
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f7;color:#1c2630;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+header{background:var(--pri);color:#fff;padding:14px 16px;padding-top:max(14px,env(safe-area-inset-top))}
+header h1{margin:0;font-size:18px}
+main{max-width:520px;margin:0 auto;padding:16px 14px 40px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+h2{font-size:19px;margin:0 0 6px}
+p{margin:6px 0}
+.muted{color:var(--muted);font-size:14px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px 16px;margin-top:10px;font:inherit;font-weight:600;text-align:center;text-decoration:none;color:#fff;background:var(--pri)}
+.btn.ok{background:var(--ok)}
+.btn.sec{background:#e4ebf0;color:var(--pri)}
+.row{display:flex;gap:10px;padding:6px 0;border-top:1px dashed var(--line)}
+.row:first-of-type{border-top:0}
+.row b{min-width:84px}
+.bell{background:#fff7e6;border:1px solid #f3dfb5;border-radius:10px;padding:10px 12px;margin-top:12px;font-size:14px}
+</style>
+</head>
+<body>
+<header><h1>📅 Aggiungi al calendario</h1></header>
+<main id="m"><div class="card muted">Caricamento…</div></main>
+<script>
+'use strict';
+if(window.top!==window.self){try{window.top.location=window.location.href;}catch(e){document.documentElement.innerHTML='';}}
+/* L'appuntamento arriva nel link (dopo #e=), così questa pagina non ha bisogno dei dati dell'app. */
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ua=navigator.userAgent, isIOS=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1), isAndroid=/Android/i.test(ua);
+function dec(s){const b=atob(s.replace(/-/g,'+').replace(/_/g,'/'));return JSON.parse(new TextDecoder().decode(Uint8Array.from(b,c=>c.charCodeAt(0))));}
+const tm=t=>{const m=String(t||'').match(/(\d{1,2})\s*[:.,h]\s*(\d{2})?/);return m?Math.min(23,+m[1])*60+Math.min(59,+(m[2]||0)):null;};
+const p2=n=>String(n).padStart(2,'0');
+function stamp(dateStr,min){const[y,mo,d]=dateStr.split('-').map(Number);const dt=new Date(y,mo-1,d,0,min);return `${dt.getFullYear()}${p2(dt.getMonth()+1)}${p2(dt.getDate())}T${p2(dt.getHours())}${p2(dt.getMinutes())}00`;}
+const icsEsc=s=>String(s||'').replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');
+function fold(line){const out=[];let s=line;while(s.length>70){out.push(s.slice(0,70));s=' '+s.slice(70);}out.push(s);return out.join('\r\n');}
+let ev=null;
+try{const m=location.hash.match(/[#&]e=([^&]+)/);ev=m?dec(m[1]):null;}catch(e){ev=null;}
+function okEv(e){return e&&typeof e==='object'&&/^\d{4}-\d{2}-\d{2}$/.test(e.d)&&tm(e.h)!=null;}
+function build(){
+  const start=tm(ev.h), dur=Math.max(30,Math.min(600,+ev.u||120)), rem=tm(ev.a||'20:00');
+  const before=start+(24*60-rem); // minuti tra il promemoria (sera prima) e l'inizio
+  const uid=Math.random().toString(36).slice(2)+Date.now().toString(36)+'@visitasorvegliante';
+  const now=new Date(), z=`${now.getUTCFullYear()}${p2(now.getUTCMonth()+1)}${p2(now.getUTCDate())}T${p2(now.getUTCHours())}${p2(now.getUTCMinutes())}${p2(now.getUTCSeconds())}Z`;
+  const L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Visita sorvegliante//IT','CALSCALE:GREGORIAN','METHOD:PUBLISH','BEGIN:VEVENT',
+    'UID:'+uid,'DTSTAMP:'+z,'DTSTART:'+stamp(ev.d,start),'DTEND:'+stamp(ev.d,start+dur),
+    'SUMMARY:'+icsEsc(ev.t),ev.l?'LOCATION:'+icsEsc(ev.l):'',ev.x?'DESCRIPTION:'+icsEsc(ev.x):'',
+    'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEsc('Domani: '+ev.t),`TRIGGER:-PT${Math.floor(before/60)}H${before%60}M`,'END:VALARM',
+    'END:VEVENT','END:VCALENDAR'].filter(Boolean);
+  return L.map(fold).join('\r\n')+'\r\n';
+}
+function google(){
+  const start=tm(ev.h), dur=Math.max(30,Math.min(600,+ev.u||120));
+  const q=new URLSearchParams({action:'TEMPLATE',text:ev.t,dates:stamp(ev.d,start)+'/'+stamp(ev.d,start+dur),ctz:'Europe/Rome',details:(ev.x||'')+'\n\nPromemoria consigliato: il giorno prima alle '+(ev.a||'20:00'),location:ev.l||''});
+  return 'https://calendar.google.com/calendar/render?'+q.toString();
+}
+function addPhone(){
+  const ics=build();
+  if(isIOS){location.href='data:text/calendar;charset=utf-8,'+encodeURIComponent(ics);return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ics],{type:'text/calendar;charset=utf-8'}));
+  a.download='appuntamento-servizio-'+ev.d+'.ics';document.body.appendChild(a);a.click();a.remove();
+  document.getElementById('hint').style.display='block';
+}
+function render(){
+  const m=document.getElementById('m');
+  if(!okEv(ev)){m.innerHTML='<div class="card"><h2>Link non valido</h2><p class="muted">Apri di nuovo il link che hai ricevuto, oppure aggiungi l\'appuntamento dall\'app.</p></div>';return;}
+  const [y,mo,d]=ev.d.split('-').map(Number), day=new Date(y,mo-1,d).toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  const inApp=/FBAN|FBAV|Instagram|WhatsApp|; wv\)/i.test(ua);
+  m.innerHTML=`<div class="card"><h2>${esc(ev.t)}</h2>
+    <div class="row"><b>Giorno</b><span>${esc(day.charAt(0).toUpperCase()+day.slice(1))}</span></div>
+    <div class="row"><b>Ora</b><span>${esc(ev.h)}</span></div>
+    ${ev.l?`<div class="row"><b>Luogo</b><span>${esc(ev.l)}</span></div>`:''}
+    ${ev.x?`<div class="row"><b>Note</b><span style="white-space:pre-line">${esc(ev.x)}</span></div>`:''}
+    <div class="bell">🔔 Promemoria: il giorno prima alle <b>${esc(ev.a||'20:00')}</b></div></div>
+    ${inApp&&isIOS?'<div class="card" style="border-color:#f3dfb5;background:#fffbf2"><p>Se il pulsante non funziona, tocca <b>⋯</b> in alto e scegli <b>Apri in Safari</b>, poi riprova.</p></div>':''}
+    <div class="card">
+      ${isAndroid?`<a class="btn ok" href="${esc(google())}" target="_blank" rel="noopener">Aggiungi a Google Calendar</a>
+        <p class="muted">Su Google Calendar imposta la notifica “1 giorno prima alle ${esc(ev.a||'20:00')}”.</p>
+        <button class="btn sec" onclick="addPhone()">Scarica il file del calendario (.ics)</button>`
+      :`<button class="btn ok" onclick="addPhone()">${isIOS?'Aggiungi al Calendario dell\'iPhone':'Aggiungi al calendario (.ics)'}</button>
+        <p class="muted">${isIOS?'Si apre il Calendario: tocca <b>Aggiungi</b>. Il promemoria è già impostato.':'Apri il file scaricato: il promemoria è già impostato.'}</p>
+        <a class="btn sec" href="${esc(google())}" target="_blank" rel="noopener">Usa Google Calendar</a>`}
+      <p class="muted" id="hint" style="display:none">File scaricato: aprilo dalle notifiche o dalla cartella Download e scegli il calendario.</p>
+    </div>`;
+}
+render();
+</script>
+</body>
+</html>

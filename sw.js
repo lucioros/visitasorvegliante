@@ -1,6 +1,6 @@
 /* Service worker: rende l'app installabile e la apre anche con rete debole.
    I dati (dati.json e GitHub) NON vengono mai salvati in cache: sono sempre letti aggiornati. */
-const CACHE = 'visita-sorv-v19';
+const CACHE = 'visita-sorv-v20';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png'];
 
 self.addEventListener('install', e => {
@@ -14,8 +14,9 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || url.origin !== location.origin) return;   // GitHub API e altri siti: rete
   if (url.pathname.endsWith('/dati.json')) return;                       // dati: sempre dalla rete
   if (req.mode === 'navigate' || url.pathname.endsWith('.html')) {       // pagina: prima la rete (aggiornamenti), poi la cache
-    e.respondWith(fetch(req).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put('./index.html', c)); return r; })
-      .catch(() => caches.match('./index.html')));
+    const key = url.pathname.endsWith('cal.html') ? './cal.html' : './index.html';
+    e.respondWith(fetch(req).then(r => { if (r.ok) { const c = r.clone(); caches.open(CACHE).then(x => x.put(key, c)); } return r; })
+      .catch(() => caches.match(key)));
     return;
   }
   e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => {
