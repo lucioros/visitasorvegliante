@@ -970,6 +970,7 @@ Ci sono ancora posti liberi per uscire in servizio:
 • Android: apri il link con Chrome e tocca "Installa" (oppure menu ⋮ → "Installa app").
 
 ☎️ Se non hai ancora installato l'app o non riesci a farlo, comunicami l'appuntamento per telefono o con un messaggio WhatsApp: {contatto}.`;
+const SECOND_TIME={M:'10:45',P:'17:30'};
 function postiList(){
   const d=S.data, v=V(d), today=todayStr(); let t='';
   for(const p of persList(v)){
@@ -978,7 +979,8 @@ function postiList(){
       const parts=[];
       for(const[k,label]of SLOTS){const s=day.slots[k];if(!available(v,day,k,p))continue;
         const fr=persCap(d,s,p)-slotBookings(v,day.date,k,p).length; if(fr<=0)continue;
-        const tt=apptTime(v,day.date,k,p,s);
+        const booked=slotBookings(v,day.date,k,p).length>0;
+        const tt=booked?SECOND_TIME[k]:apptTime(v,day.date,k,p,s); // c'è già una prenotazione: orario del secondo appuntamento
         parts.push(`${label.toLowerCase()}${tt?' ore '+tt:''} (${fr===1?'1 posto':fr+' posti'})`);}
       if(parts.length){t+=`• ${fmtDay(day.date)}: ${parts.join(', ')}\n`;n++;}
     }
