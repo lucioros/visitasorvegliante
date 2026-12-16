@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Visita del sorvegliante – Prenotazioni</title>
 <meta name="theme-color" content="#1f4e5f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://raw.githubusercontent.com https://lucioros.github.io https://api.telegram.org https://api.callmebot.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/favicon.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -110,6 +112,7 @@ code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word
 <div class="sheetbg" id="sheetbg" onclick="if(event.target===this)closeSheet()"><div class="sheet" id="sheet"></div></div>
 <script>
 'use strict';
+if(window.top!==window.self){try{window.top.location=window.location.href;}catch(e){document.documentElement.innerHTML='';}}
 /* =====================================================================
    Visita del sorvegliante – prenotazioni delle uscite in servizio
    App statica per GitHub Pages. I dati stanno in dati.json nello stesso
@@ -119,7 +122,7 @@ code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word
    ===================================================================== */
 const SLOTS=[['M','Mattina'],['P','Pomeriggio']];
 const MOTIVI=[['campo','Servizio di campo'],['ulteriori','Visite ulteriori'],['studi','Studi biblici']];
-const FORMATO='visita-sorvegliante-cifrato', ITER=310000;
+const FORMATO='visita-sorvegliante-cifrato', ITER=600000;
 const GRUPPI_URL_DEFAULT='https://lucioros.github.io/gruppiservizio/dati.json';
 const LS_PW='cov_pw', LS_SES='cov_ses', LS_DEMO='cov_demo_file', LS_DEMOFLAG='cov_demo';
 const POLL_MS=45000;
@@ -132,6 +135,8 @@ function ghConf(){
     c.owner=location.hostname.split('.')[0];
     c.repo=location.pathname.split('/').filter(Boolean)[0] || (c.owner+'.github.io');
   }
+  if(!c.dataRepo&&c.repo)c.dataRepo=c.repo+'-dati'; // repository separato che contiene solo dati.json
+  c.loc='data'; // 'data' = repository dei dati; 'legacy' = vecchia posizione, insieme all'app
   return c;
 }
 
@@ -178,11 +183,32 @@ const EVENTI=[['pionieri','Adunanza con i pionieri regolari',['S','M']],['anzian
 const QUANDO=[['M','Mattina'],['P','Pomeriggio'],['G','Tutto il giorno'],['E','Sera']];
 const quandoName=k=>(QUANDO.find(x=>x[0]===k)||[,k])[1];
 const evTitle=e=>e.titolo||(EVENTI.find(x=>x[0]===e.tipo)||[,'Evento'])[1];
+function pwWeak(p){
+  if(p.length<12)return'La password deve avere almeno 12 caratteri';
+  if(/^\d+$/.test(p))return'La password non può essere fatta solo di numeri';
+  if(new Set(p.toLowerCase()).size<6)return'La password è troppo ripetitiva';
+  if(/password|congregazione|sorvegliante|123456|qwerty/i.test(p))return'Scegli una password meno prevedibile';
+  return'';
+}
+/* i dati vengono controllati: identificativi e date in formato atteso (evita inserimenti malevoli) */
+const okId=x=>/^[\w-]{1,40}$/.test(String(x??''));
+const okDate=x=>/^\d{4}-\d{2}-\d{2}$/.test(String(x??''));
+function sanitize(d){
+  d.users=d.users.filter(u=>u&&typeof u==='object').map(u=>{if(!okId(u.id)){u.id=uid();u.pin=null;}u.name=String(u.name||'').slice(0,80);if(u.gsId!=null&&!okId(u.gsId))delete u.gsId;return u;});
+  d.visite=d.visite.filter(v=>v&&typeof v==='object').map(v=>{if(!okId(v.id))v.id=uid();
+    v.days=(v.days||[]).filter(x=>x&&okDate(x.date));
+    v.bookings=(v.bookings||[]).filter(b=>b&&okId(b.id)&&okId(b.userId)&&okDate(b.date)&&(b.slot==='M'||b.slot==='P')).map(b=>{if(b.con!=='M')b.con='S';return b;});
+    v.eventi=(v.eventi||[]).filter(e=>e&&okId(e.id)&&okDate(e.date)).map(e=>{if(!QUANDO.some(q=>q[0]===e.quando))e.quando='M';e.chi=(Array.isArray(e.chi)?e.chi:[]).filter(p=>p==='S'||p==='M');return e;});
+    return v;});
+  if(d.attiva!=null&&!okId(d.attiva))d.attiva=null;
+  return d;
+}
 function normalize(d){
   d=d||{}; d.v=2;
   d.settings=Object.assign({titolo:'Visita del sorvegliante di circoscrizione',congregazione:'',capDefault:2,capMoglie:2,maxPerUser:1,mostraNomi:true,gruppiUrl:GRUPPI_URL_DEFAULT},d.settings||{});
   d.users=Array.isArray(d.users)?d.users:[];
   d.visite=Array.isArray(d.visite)?d.visite:[];
+  sanitize(d);
   const cs=d.settings.capDefault, cm=d.settings.capMoglie;
   d.visite.forEach(v=>{
     v.days=v.days||[]; v.bookings=v.bookings||[]; v.eventi=v.eventi||[];
@@ -230,7 +256,24 @@ const telOk=t=>String(t||'').replace(/\D/g,'').length>=6;
 function visitRange(v){const ds=sortedDays(v);if(!ds.length)return'nessun giorno';const a=ds[0].date,b=ds[ds.length-1].date;return a===b?fmtShort(a):fmtShort(a)+' – '+fmtShort(b);}
 
 /* ---------- archivio (GitHub o demo locale) ---------- */
-const apiUrl=()=>`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}/contents/${S.gh.path}`;
+const repoOf=loc=>(loc||S.gh.loc)==='legacy'?S.gh.repo:S.gh.dataRepo;
+const apiUrl=loc=>`https://api.github.com/repos/${S.gh.owner}/${repoOf(loc)}/contents/${S.gh.path}`;
+/* lettura senza token (prima apertura): repository dei dati, poi la vecchia posizione insieme all'app */
+async function readPublic(){
+  const dec=j=>JSON.parse(td.decode(fromB64(j.content)));
+  try{
+    const r=await fetch(apiUrl('data')+'?ref='+S.gh.branch,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});
+    if(r.ok){S.gh.loc='data';const j=await r.json();return{file:dec(j),sha:j.sha};}
+    if(r.status===403||r.status===429){
+      const rr=await fetch(`https://raw.githubusercontent.com/${S.gh.owner}/${S.gh.dataRepo}/${S.gh.branch}/${S.gh.path}?t=${Date.now()}`,{cache:'no-store'});
+      if(rr.ok){S.gh.loc='data';return{file:await rr.json(),sha:null};}
+    }
+  }catch(e){}
+  const r=await fetch(S.gh.path+'?t='+Date.now(),{cache:'no-store'});
+  if(r.status===404){S.gh.loc='data';return null;}
+  if(!r.ok)throw new Error('Sito non raggiungibile ('+r.status+')');
+  S.gh.loc='legacy'; return{file:await r.json(),sha:null};
+}
 function ghH(extra){return Object.assign({Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',Authorization:'Bearer '+S.token},extra||{});}
 async function httpErr(r){let m='';try{m=(await r.json()).message||'';}catch{}
   const e=new Error(r.status===401?'Il token di GitHub non è valido o è scaduto: l\'amministratore deve aggiornarlo in Gestione → Impostazioni.':
@@ -247,20 +290,18 @@ async function fetchFile(){
     const j=await r.json(); S.etag=r.headers.get('ETag');
     return{file:JSON.parse(td.decode(fromB64(j.content))),sha:j.sha};
   }
-  const r=await fetch(S.gh.path+'?t='+Date.now(),{cache:'no-store'});
-  if(r.status===404)return null;
-  if(!r.ok)throw new Error('Sito non raggiungibile ('+r.status+')');
-  return{file:await r.json(),sha:null};
+  return readPublic();
 }
 async function putFile(file,sha,msg,token){
   if(S.demo){const cur=lsGet(LS_DEMO);if(cur&&sha!==String(cur.v)){const e=new Error('conflict');e.status=409;throw e;}
     const v=(cur?cur.v:0)+1;lsSet(LS_DEMO,{v,file});return String(v);}
   const t=token||S.token;
-  const body={message:'Aggiornamento dati (cifrati)',branch:S.gh.branch,content:toB64(te.encode(JSON.stringify(file)))};if(sha)body.sha=sha;
+  const body={message:'Aggiornamento dati (cifrati)',content:toB64(te.encode(JSON.stringify(file)))};if(sha){body.sha=sha;body.branch=S.gh.branch;}
   const r=await fetch(apiUrl(),{method:'PUT',headers:Object.assign(ghH({'Content-Type':'application/json'}),{Authorization:'Bearer '+t}),body:JSON.stringify(body)});
   if(!r.ok)throw await httpErr(r);
   const j=await r.json(); S.etag=null; return j.content.sha;
 }
+function moved(){toast('L\'archivio è stato aggiornato: riapro l\'app…');setTimeout(()=>location.reload(),1500);}
 function passwordChanged(){ // un altro ha cambiato la password: bisogna rientrare
   lsSet(LS_PW,null); S.key=null; S.data=null; S.user=null; renderUnlock('La password della congregazione è stata cambiata. Inserisci quella nuova.');
 }
@@ -272,7 +313,7 @@ async function mutate(msg,fn,opt){
   S.busy=true; if(!opt.quiet)spin(true);
   try{
     for(let i=0;i<6;i++){
-      const rem=await fetchFile(); if(!rem)throw new Error('Archivio non trovato');
+      const rem=await fetchFile(); if(!rem){if(!S.demo){moved();return false;}throw new Error('Archivio non trovato');}
       if(rem.file.kdf.salt!==S.file.kdf.salt){passwordChanged();return false;}
       const base=rem.same?S.data:normalize(await decObj(S.key,rem.file.dati));
       S.data=base; S.file=rem.file; S.sha=rem.sha;
@@ -290,7 +331,7 @@ async function mutate(msg,fn,opt){
 async function refresh(silent){
   if(S.busy||!S.key)return;
   try{
-    const rem=await fetchFile(); if(!rem||rem.same)return;
+    const rem=await fetchFile(); if(!rem){if(!S.demo&&S.token)moved();return;} if(rem.same)return;
     if(rem.file.kdf.salt!==S.file.kdf.salt)return passwordChanged();
     S.data=normalize(await decObj(S.key,rem.file.dati)); S.file=rem.file; S.sha=rem.sha;
     if(rem.file.token){try{S.token=await decObj(S.key,rem.file.token);}catch{}}
@@ -386,7 +427,7 @@ async function doUnlock(){const pw=$('#u_pw').value;if(!pw)return;$('#u_btn').di
 
 function renderInit(){
   $('#app').innerHTML=`
-  ${S.demo?'<div class="banner warn">Modalità demo: i dati restano solo su questo dispositivo.</div>':`<div class="banner info">Prima configurazione dell'archivio su <b>${esc(S.gh.owner)}/${esc(S.gh.repo)}</b>.</div>`}
+  ${S.demo?'<div class="banner warn">Modalità demo: i dati restano solo su questo dispositivo.</div>':`<div class="banner info">Prima configurazione dell'archivio su <b>${esc(S.gh.owner)}/${esc(S.gh.dataRepo)}</b>.</div>`}
   <div class="card"><h2>Configurazione iniziale</h2>
     <label>Titolo</label><input id="i_tit" value="Visita del sorvegliante di circoscrizione">
     <label>Congregazione</label><input id="i_cong" placeholder="es. Congregazione Roma Centro">
@@ -395,12 +436,12 @@ function renderInit(){
     <label>Nome della moglie del sorvegliante (se si prendono appuntamenti anche con lei)</label><input id="i_mog" placeholder="es. Sorella Bianchi">
   </div>
   <div class="card"><h2>Password della congregazione</h2>
-    <p class="muted">Cifra tutti i dati. La comunicherai ai fratelli insieme al link. Almeno 8 caratteri.</p>
+    <p class="muted">Cifra tutti i dati. La comunicherai ai fratelli insieme al link. Almeno 12 caratteri: meglio tre o quattro parole, es. <i>mare-ulivo-Sion-2027</i>.</p>
     <label>Password</label><input id="i_pw" type="password" autocomplete="new-password">
     <label>Ripeti la password</label><input id="i_pw2" type="password" autocomplete="new-password">
   </div>
   ${S.demo?'':`<div class="card"><h2>Token GitHub</h2>
-    <p class="muted">Fine-grained token con accesso solo al repository <b>${esc(S.gh.repo)}</b> e permesso <b>Contents: Read and write</b>. Viene salvato cifrato: i fratelli non dovranno fare niente.</p>
+    <p class="muted">Prima crea su GitHub un repository <b>pubblico e vuoto</b> chiamato <b>${esc(S.gh.dataRepo)}</b>: conterrà solo i dati cifrati. Poi crea un fine-grained token con accesso <b>solo</b> a quel repository e permesso <b>Contents: Read and write</b>. Viene salvato cifrato: i fratelli non dovranno fare niente.</p>
     <label>Token</label><input id="i_tok" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false"></div>`}
   <div class="card"><h2>Il tuo profilo di amministratore</h2>
     <label>Il tuo nome</label><input id="i_name" placeholder="Nome e cognome">
@@ -412,7 +453,7 @@ function renderInit(){
 }
 async function doInit(){
   const pw=$('#i_pw').value,name=$('#i_name').value.trim(),pin=$('#i_pin').value,tok=S.demo?null:$('#i_tok').value.trim();
-  if(pw.length<8)return toast('La password deve avere almeno 8 caratteri','err');
+  if(pwWeak(pw))return toast(pwWeak(pw),'err');
   if(pw!==$('#i_pw2').value)return toast('Le due password non coincidono','err');
   if(!name)return toast('Inserisci il tuo nome','err');
   if(!/^\d{4,6}$/.test(pin))return toast('Il PIN deve avere da 4 a 6 cifre','err');
@@ -420,8 +461,7 @@ async function doInit(){
   if(!S.demo&&!tok)return toast('Inserisci il token GitHub','err');
   spin(true);
   try{
-    if(!S.demo){const r=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}`,{headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+tok}});
-      if(!r.ok)throw new Error('Token non valido o senza accesso al repository ('+r.status+')');}
+    if(!S.demo){await checkDataRepo(tok); S.gh.loc='data';}
     const id=uid(), vid=uid();
     const data=normalize({settings:{titolo:$('#i_tit').value.trim()||'Visita del sorvegliante',congregazione:$('#i_cong').value.trim()},
       users:[{id,name,pin:await pinHash(id,pin),admin:true}],
@@ -455,6 +495,7 @@ function loginPick(){
   setTimeout(()=>$('#l_pin')?.focus(),50);
 }
 async function doLogin(){
+  const fl=lsGet('cov_fail'); if(fl&&fl.n>=5&&Date.now()-fl.t<60000)return toast('Troppi tentativi sbagliati: riprova tra un minuto','err');
   const id=$('#l_user').value,pin=$('#l_pin').value,u=S.data.users.find(x=>x.id===id);if(!u)return;
   if(!/^\d{4,6}$/.test(pin))return toast('Il PIN deve avere da 4 a 6 cifre','err');
   const h=await pinHash(id,pin);
@@ -462,7 +503,9 @@ async function doLogin(){
     if(pin!==$('#l_pin2').value)return toast('I due PIN non coincidono','err');
     const ok=await mutate('PIN impostato: '+u.name,d=>{const x=d.users.find(y=>y.id===id);if(!x)return'Nome non più in elenco';if(x.pin)return'Il PIN è già stato impostato: inseriscilo per entrare';x.pin=h;});
     if(!ok)return;
-  }else if(u.pin!==h)return toast('PIN errato','err');
+  }else if(u.pin!==h){const f=(lsGet('cov_fail')||{n:0});f.n++;f.t=Date.now();lsSet('cov_fail',f);
+    return toast(f.n>=5?'PIN errato. Troppi tentativi: aspetta un minuto':'PIN errato','err');}
+  lsSet('cov_fail',null);
   S.ses={id,pin:h};lsSet(LS_SES,S.ses);S.view='home';resolveUser();render();toast('Benvenuto, '+(S.user.nome||S.user.name));
 }
 function logout(){if(!unsavedOk())return;S.ses=null;lsSet(LS_SES,null);S.user=null;S.view='home';S.draftDays=null;render();}
@@ -887,7 +930,7 @@ async function impLoad(pw,quiet){
     const ord=g.ordine||'cn', gname=id=>{const i=(g.gruppi||[]).findIndex(x=>x.id===id);return i<0?'Senza gruppo':((g.gruppi[i].nome)||('Gruppo '+(i+1)));};
     const have=S.data.users;
     const list=(g.persone||[]).map(p=>{const label=(ord==='nc'?[p.nome,p.cognome]:[p.cognome,p.nome]).filter(Boolean).join(' ').trim();
-      return{gsId:p.id,nome:p.nome||'',cognome:p.cognome||'',label,gruppo:gname(p.gruppo),inatt:!!p.inatt,
+      return{gsId:okId(p.id)?p.id:uid(),nome:p.nome||'',cognome:p.cognome||'',label,gruppo:gname(p.gruppo),inatt:!!p.inatt,
         already:have.some(u=>u.gsId===p.id||u.name.toLowerCase()===label.toLowerCase())};}).filter(p=>p.label)
       .sort((a,b)=>a.label.localeCompare(b.label,'it',{sensitivity:'base'}));
     const order=[...(g.gruppi||[]).map((x,i)=>x.nome||('Gruppo '+(i+1))),'Senza gruppo'];
@@ -1360,7 +1403,7 @@ function admSettings(){
   const st=S.data.settings;
   const link=inviteLink(false),linkPw=inviteLink(true);
   const msg=inviteMsg(linkPw);
-  return `<div class="card"><h2>Invita i fratelli</h2>
+  return migrateCard()+`<div class="card"><h2>Invita i fratelli</h2>
     <p>Il link qui sotto contiene già la password della congregazione: chi lo apre deve solo scegliere il suo nome e creare il PIN. Mandalo in privato o nel gruppo della congregazione, non pubblicarlo.</p>
     <span class="mono">${esc(linkPw)}</span>
     <details style="margin-top:10px"${S.invDraft!=null||S.invOpen?' open':''} ontoggle="S.invOpen=this.open"><summary><b>Modifica il testo del messaggio</b></summary>
@@ -1402,11 +1445,11 @@ function admSettings(){
   <div class="card"><h2>Password della congregazione</h2>
     <p class="muted">Dopo il cambio, tutti dovranno inserire la nuova password (o aprire il nuovo link di invito).</p>
     <label>Password attuale</label><input id="pw_old" type="password">
-    <label>Nuova password (almeno 8 caratteri)</label><input id="pw_new" type="password" autocomplete="new-password">
+    <label>Nuova password (almeno 12 caratteri, meglio tre o quattro parole)</label><input id="pw_new" type="password" autocomplete="new-password">
     <label>Ripeti la nuova password</label><input id="pw_new2" type="password" autocomplete="new-password">
     <button class="btn full" onclick="changePw()">Cambia password</button></div>
   ${S.demo?'':`<div class="card"><h2>Salvataggio su GitHub</h2>
-    <p class="muted">${S.token?'Collegato':'Non collegato'} · repository <code>${esc(S.gh.owner)}/${esc(S.gh.repo)}</code>. Quando il token scade, creane uno nuovo e incollalo qui.</p>
+    <p class="muted">${S.token?'Collegato':'Non collegato'} · repository <code>${esc(S.gh.owner)}/${esc(repoOf())}</code>. Quando il token scade, creane uno nuovo e incollalo qui.</p>
     <label>Nuovo token</label><input id="tk_new" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="btn full" onclick="changeToken()">Aggiorna token</button></div>`}
   <div class="card"><h2>Questo dispositivo</h2>
@@ -1440,6 +1483,59 @@ async function saveSettings(){
     mostraNomi:$('#st_names').checked,gruppiUrl:$('#st_gurl').value.trim()||GRUPPI_URL_DEFAULT};
   if(await mutate('Impostazioni aggiornate',d=>{Object.assign(d.settings,v);}))toast('Impostazioni salvate ✓');
 }
+
+/* --- Sicurezza: dati in un repository separato, con un token che può scrivere solo lì --- */
+async function checkDataRepo(t){
+  const r=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.dataRepo}`,{headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+t},cache:'no-store'});
+  if(r.status===401)throw new Error('Token non valido');
+  if(!r.ok)throw new Error(`Non trovo il repository ${S.gh.dataRepo}, oppure il token non ha accesso a quel repository`);
+  const j=await r.json();
+  if(j.private)throw new Error(`Il repository ${S.gh.dataRepo} deve essere pubblico (i dati sono cifrati)`);
+  if(j.permissions&&!j.permissions.push)throw new Error('Il token non ha il permesso di scrittura (Contents: Read and write)');
+  const a=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}`,{headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+t},cache:'no-store'});
+  if(a.ok){const aj=await a.json();if(aj.permissions?.push)throw new Error(`Questo token può modificare anche il repository dell'app (${S.gh.repo}). Creane uno con accesso SOLO a ${S.gh.dataRepo}.`);}
+}
+async function migrateData(){
+  const t=$('#mg_tok').value.trim(); if(!t)return toast('Incolla il nuovo token','err');
+  if(!confirm(`Spostare i dati nel repository ${S.gh.dataRepo}? I fratelli non devono fare niente.`))return;
+  spin(true); S.busy=true;
+  try{
+    await checkDataRepo(t);
+    const dataUrl=apiUrl('data'), H=tok=>({Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',Authorization:'Bearer '+tok,'Content-Type':'application/json'});
+    for(let i=0;i<5;i++){
+      S.gh.loc='legacy'; S.etag=null;
+      const rem=await fetchFile(); if(!rem)throw new Error('Non trovo i dati attuali');
+      const file=Object.assign({},rem.file,{token:await encObj(S.key,t),aggiornato:new Date().toISOString()});
+      const ex=await fetch(dataUrl+'?ref='+S.gh.branch,{headers:H(t),cache:'no-store'});
+      const body={message:'Dati spostati in un repository separato',content:toB64(te.encode(JSON.stringify(file)))};
+      if(ex.ok){body.sha=(await ex.json()).sha;body.branch=S.gh.branch;}
+      const p=await fetch(dataUrl,{method:'PUT',headers:H(t),body:JSON.stringify(body)});
+      if(!p.ok)throw await httpErr(p);
+      const newSha=(await p.json()).content.sha;
+      // cancella la vecchia copia con il vecchio token; se nel frattempo qualcuno ha salvato, ricopia
+      const del=await fetch(apiUrl('legacy'),{method:'DELETE',headers:H(S.token),body:JSON.stringify({message:'Dati spostati in un repository separato',sha:rem.sha,branch:S.gh.branch})});
+      if(del.status===409||del.status===422){await sleep(800);continue;}
+      if(!del.ok&&del.status!==404)throw await httpErr(del);
+      S.gh.loc='data'; S.token=t; S.file=file; S.sha=newSha; S.etag=null;
+      render(); toast('Dati spostati ✓ Ora revoca il vecchio token su GitHub'); return;
+    }
+    throw new Error('Qualcuno sta salvando proprio ora: riprova tra un minuto');
+  }catch(e){S.gh.loc='legacy';toast(e.message,'err');}
+  finally{S.busy=false;spin(false);}
+}
+function migrateCard(){
+  if(S.demo||S.gh.loc!=='legacy')return'';
+  return `<div class="card" style="border-color:var(--err)"><h2>🔒 Sposta i dati in un archivio separato (importante)</h2>
+    <p>Ora il token che salva le prenotazioni può modificare anche l'app stessa. Chi conosce la password della congregazione potrebbe usarlo per cambiare l'app. Spostando i dati in un repository separato, con un token che può scrivere solo lì, l'app non può più essere modificata così.</p>
+    <ol class="steps" style="font-size:14px">
+      <li>Su GitHub crea un nuovo repository <b>pubblico</b> e <b>vuoto</b> chiamato esattamente <b>${esc(S.gh.dataRepo)}</b> (senza README)</li>
+      <li>Crea un nuovo fine-grained token: <i>Only select repositories</i> → solo <b>${esc(S.gh.dataRepo)}</b>; Permissions → <b>Contents: Read and write</b></li>
+      <li>Incolla qui il nuovo token e tocca <b>Sposta i dati</b></li>
+      <li>Alla fine, su GitHub <b>revoca il vecchio token</b> (quello con accesso a ${esc(S.gh.repo)})</li></ol>
+    <label>Nuovo token (solo per ${esc(S.gh.dataRepo)})</label><input id="mg_tok" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button class="btn full" onclick="migrateData()">Sposta i dati</button>
+    <p class="muted" style="margin-top:8px">Link, password e PIN restano gli stessi. Le prenotazioni non si perdono.</p></div>`;
+}
 async function rekeyAndSave(newKey,salt,token,msg){
   for(let i=0;i<5;i++){
     const rem=await fetchFile(); const data=rem.same?S.data:normalize(await decObj(S.key,rem.file.dati));
@@ -1451,7 +1547,7 @@ async function rekeyAndSave(newKey,salt,token,msg){
 }
 async function changePw(){
   const o=$('#pw_old').value,n=$('#pw_new').value;
-  if(n.length<8)return toast('La nuova password deve avere almeno 8 caratteri','err');
+  if(pwWeak(n))return toast(pwWeak(n),'err');
   if(n!==$('#pw_new2').value)return toast('Le due password nuove non coincidono','err');
   spin(true);
   try{
@@ -1466,8 +1562,9 @@ async function changeToken(){
   const t=$('#tk_new').value.trim();if(!t)return toast('Incolla il nuovo token','err');
   spin(true);
   try{
-    const r=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}`,{headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+t}});
-    if(!r.ok)throw new Error('Token non valido o senza accesso al repository ('+r.status+')');
+    if(S.gh.loc==='data')await checkDataRepo(t);
+    else{const r=await fetch(`https://api.github.com/repos/${S.gh.owner}/${S.gh.repo}`,{headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+t}});
+      if(!r.ok)throw new Error('Token non valido o senza accesso al repository ('+r.status+')');}
     const old=S.token; S.token=t; S.etag=null;
     try{await rekeyAndSave(S.key,fromB64(S.file.kdf.salt),t,'Aggiornato il token di salvataggio');}catch(e){S.token=old;throw e;}
     render(); toast('Token aggiornato ✓');

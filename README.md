@@ -34,30 +34,37 @@ L'app installata si apre a schermo intero e legge sempre i dati aggiornati.
 
 ## Come sono protetti i dati
 
-Funziona come *Gruppi di servizio*: tutti i dati stanno in `dati.json`, **cifrati** (AES-GCM, chiave ricavata dalla password con PBKDF2). Senza la password il file è illeggibile, anche se il repository è pubblico. Anche il token GitHub che serve per salvare è cifrato nello stesso file.
+- **Dati cifrati**: tutto sta in `dati.json`, cifrato con la password della congregazione (AES-GCM, chiave ricavata con PBKDF2-SHA256, 600.000 iterazioni per le chiavi nuove). Senza la password il file è illeggibile.
+- **Dati separati dall'app**: `dati.json` sta nel repository `visitasorvegliante-dati`. Il token che serve per salvare (cifrato nello stesso file) può scrivere **solo** lì: chi conosce la password non può modificare l'app.
+- **Password robusta**: almeno 12 caratteri, non prevedibile (meglio tre o quattro parole).
+- **PIN personale**: dopo 5 tentativi sbagliati l'accesso si blocca per un minuto.
+- **Pagina protetta**: Content-Security-Policy (la pagina può collegarsi solo a GitHub e Telegram), niente inserimento in altri siti, controllo dei dati prima di mostrarli.
+- **Descrizioni dei salvataggi generiche**, senza nomi.
+- Se due prenotano l'ultimo posto nello stesso istante, GitHub accetta solo il primo.
 
-Ogni salvataggio crea una modifica nel repository con una descrizione generica, senza nomi. Ogni fratello si identifica con nome + PIN personale. Se due prenotano l'ultimo posto nello stesso istante, GitHub accetta solo il primo e l'altro riceve "Posti esauriti".
+Consigliato su GitHub, nel repository `visitasorvegliante-dati`: *Settings → Rules → Rulesets → New branch ruleset*, ramo `main`, attiva **Restrict deletions** e **Block force pushes**. Così la cronologia dei dati non può essere cancellata e si può sempre tornare a una versione precedente.
 
 ## Pubblicazione (una volta sola)
 
 1. Su GitHub crea un nuovo repository **pubblico** chiamato `visitasorvegliante`
 2. Carica tutti i file dello zip: `index.html`, `sw.js`, `manifest.webmanifest`, la cartella `icons`, `README.md` e `.nojekyll`
 3. *Settings → Pages*: Source **Deploy from a branch**, branch **main**, cartella **/ (root)** → Save
-4. Crea un token: *Settings (del tuo profilo) → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token*
-   - Repository access: **Only select repositories** → `visitasorvegliante`
+4. Crea un secondo repository **pubblico e vuoto** chiamato `visitasorvegliante-dati` (conterrà solo i dati cifrati)
+5. Crea un token: *Settings (del tuo profilo) → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token*
+   - Repository access: **Only select repositories** → solo `visitasorvegliante-dati`
    - Permissions → Repository → **Contents: Read and write**
    - Scadenza: per esempio 1 anno (quando scade, incollane uno nuovo in Gestione → Impostazioni)
-5. Apri il sito dopo 1–2 minuti. Compila la configurazione iniziale (password della congregazione, token, il tuo nome e PIN) e premi **Crea archivio**
-6. Aggiungi i giorni della visita e importa i fratelli
-7. Da **Impostazioni → Invita i fratelli** manda il link su WhatsApp
+6. Apri il sito dopo 1–2 minuti. Compila la configurazione iniziale (password della congregazione, token, il tuo nome e PIN) e premi **Crea archivio**
+7. Aggiungi i giorni della visita e importa i fratelli
+8. Da **Impostazioni → Invita i fratelli** manda il link su WhatsApp
 
 ## File
 
 | File | Cosa contiene |
 |---|---|
 | `index.html` | L'applicazione |
-| `dati.json` | Dati cifrati, creati dall'app (non modificarlo a mano) |
+| `dati.json` | Nel repository `visitasorvegliante-dati`: dati cifrati, creati dall'app (non modificarlo a mano) |
 | `sw.js`, `manifest.webmanifest` | Permettono di installare l'app sul telefono |
 | `icons/` | Icone dell'app |
-| `jspdf.umd.min.js` | Libreria jsPDF (MIT) per creare i PDF |
+| `jspdf.umd.min.js` | Libreria jsPDF 4.2.1 (MIT) per creare i PDF |
 | `.nojekyll` | Serve a GitHub Pages |
