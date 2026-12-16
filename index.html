@@ -345,7 +345,7 @@ function header(){
 }
 function unsavedOk(){return !S.draftDays||confirm('Ci sono modifiche ai giorni non salvate. Uscire comunque?');}
 function go(v){if(!unsavedOk())return;S.draftDays=null;S.imp=null;S.view=v;render();scrollTo(0,0);refresh(true);}
-function setTab(t){if(t!==S.tab&&!unsavedOk())return;S.draftDays=null;S.imp=null;S.hg=null;S.invDraft=null;S.invOpen=false;S.tab=t;render();scrollTo(0,0);refresh(true);}
+function setTab(t){if(t!==S.tab&&!unsavedOk())return;S.draftDays=null;S.imp=null;S.hg=null;S.invDraft=null;S.invOpen=false;S.freeOpen=false;S.tab=t;render();scrollTo(0,0);refresh(true);}
 function render(){
   header();
   if(!S.data)return;
@@ -801,7 +801,7 @@ async function delEvent(id){const e=V().eventi.find(x=>x.id===id);if(!e||!confir
 /* --- Fratelli (con importazione da "Gruppi di servizio") --- */
 function admUsers(){
   const d=S.data, v=V(d), users=[...d.users].sort(byName);
-  let h=inviteAllCard()+`<div class="card"><h2>Importa da “Gruppi di servizio”</h2>`;
+  let h=freeCard()+inviteAllCard()+`<div class="card"><h2>Importa da “Gruppi di servizio”</h2>`;
   const im=S.imp;
   if(!im){h+=`<p class="muted">Prende l'elenco dei proclamatori dalla tua app dei gruppi di servizio.</p><button class="btn full" onclick="impStart()">Importa elenco</button>`;}
   else if(im.step==='pw'){h+=`${im.err?`<div class="banner err">${esc(im.err)}</div>`:''}<label>Password dell'app Gruppi di servizio</label>
@@ -942,6 +942,40 @@ function markAppInstalled(){
     await mutate('App installata',d=>{const u=d.users.find(x=>x.id===id);if(!u)return'x';if(u.app)return'x';u.app={at:new Date().toISOString(),os};},{quiet:true});
     S.appMarking=false;
   },1500);
+}
+
+/* --- Prospetto dei posti ancora liberi da mandare su WhatsApp --- */
+function freeText(){
+  const d=S.data, v=V(d); if(!v)return'';
+  const today=todayStr(), me=S.user;
+  let t=`*${v.nome||d.settings.titolo}*${d.settings.congregazione?'\n'+d.settings.congregazione:''}\n\nCi sono ancora posti liberi per uscire in servizio:\n`;
+  for(const p of persList(v)){
+    t+=`\n*${conLabel(v,p)}*\n`; let n=0;
+    for(const day of sortedDays(v)){ if(day.date<today)continue;
+      const parts=[];
+      for(const[k,label]of SLOTS){const s=day.slots[k];if(!available(v,day,k,p))continue;
+        const fr=persCap(d,s,p)-slotBookings(v,day.date,k,p).length; if(fr<=0)continue;
+        parts.push(`${label.toLowerCase()}${s.orario?' ore '+s.orario:''} (${fr===1?'1 posto':fr+' posti'})`);}
+      if(parts.length){t+=`• ${fmtDay(day.date)}: ${parts.join(', ')}\n`;n++;}
+    }
+    if(!n)t+='• tutti i posti sono già occupati\n';
+  }
+  const link=inviteLink(true), pw=lsGet(LS_PW)||'';
+  t+=`\n✅ Puoi prenotare direttamente con l'app:\n${link}\n\n📲 Per installarla sul telefono:\n• iPhone: apri il link con Safari (se si apre dentro WhatsApp tocca ⋯ e poi "Apri in Safari"), tocca il pulsante Condividi e scegli "Aggiungi alla schermata Home". Se l'app ti chiede la password della congregazione, è: ${pw}\n• Android: apri il link con Chrome e tocca "Installa" (oppure menu ⋮ → "Installa app").\n`;
+  t+=`\n☎️ Se non hai ancora installato l'app o non riesci a farlo, comunicami l'appuntamento per telefono o con un messaggio WhatsApp${me.tel?`: ${me.name} – ${me.tel}`:` a ${me.name}`}.`;
+  return t;
+}
+function freeCard(){
+  const v=V(); if(!v)return'';
+  const open=S.freeOpen, txt=open?freeText():'';
+  return `<div class="card"><h2>Prospetto dei posti liberi</h2>
+    <p class="muted">Crea un messaggio da incollare su WhatsApp con i giorni ancora liberi, divisi tra sorvegliante${v.conMoglie?' e moglie':''}, il link per installare l'app e come contattarti.</p>
+    ${!S.user.tel?`<div class="banner warn">Il tuo numero non è inserito: aggiungilo dalla tua <b>Scheda</b> qui sotto, così compare nel messaggio.</div>`:''}
+    ${open?`<pre class="mono" style="white-space:pre-wrap">${esc(txt)}</pre>
+      <div class="actions"><button class="btn sm" onclick="copy(freeText())">Copia</button>
+      <a class="btn sm ok" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">Invia su WhatsApp</a>
+      <button class="btn sm sec" onclick="S.freeOpen=false;render()">Chiudi</button></div>`
+    :`<button class="btn full" onclick="S.freeOpen=true;render()">📋 Crea il prospetto dei posti liberi</button>`}</div>`;
 }
 function inviteAllCard(){
   const us=S.data.users.filter(u=>u.id!==S.user.id);
