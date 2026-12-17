@@ -264,7 +264,7 @@ function nextTime(v,date,k,p,s){
   return taken.includes(base)&&persCap(S.data,s,p)>1?SECOND_TIME[k]:base;
 }
 function apptTime(v,date,k,p,s){
-  const e=v.eventi.find(e=>e.tipo==='pionieri'&&e.date===date&&e.quando===k&&(e.chi||[]).includes(p)&&tmin(e.orario)!=null);
+  const e=v.eventi.find(e=>e.tipo==='pionieri'&&e.date===date&&e.quando===k&&tmin(e.orario)!=null); // vale per sorvegliante e moglie
   return e?fmtMin(tmin(e.orario)+60):(s?.orario||'');
 }
 const telOk=t=>String(t||'').replace(/\D/g,'').length>=6;
@@ -889,7 +889,7 @@ async function saveDays(){
 }
 
 /* --- Eventi: adunanze, mezze giornate libere, altri impegni --- */
-function evDefault(v){const ds=sortedDays(v);return{date:ds[0]?.date||'',quando:'M',tipo:'pionieri',titolo:'',chi:v.conMoglie?['S','M']:['S'],orario:'',luogo:'',note:''};}
+function evDefault(v){const ds=sortedDays(v);return{date:ds[0]?.date||'',quando:'M',tipo:'pionieri',titolo:'',chi:['S','M'],orario:'',luogo:'',note:''};}
 function admEvents(){
   const v=V(); if(!v)return needVisit();
   const f=S.evForm=S.evForm||evDefault(v), ds=sortedDays(v);
@@ -916,7 +916,7 @@ function admEvents(){
     <button class="btn sm sec" onclick="editEvent('${e.id}')">Modifica</button><button class="btn sm danger" onclick="delEvent('${e.id}')">Elimina</button></div>`;});
   return h+`</div>`;
 }
-function evTipo(t){const f=S.evForm,v=V();f.tipo=t;const def=(EVENTI.find(x=>x[0]===t)||[,,['S']])[2];f.chi=def.filter(p=>p==='S'||v.conMoglie);if(t==='libera'&&f.quando==='E')f.quando='M';render();}
+function evTipo(t){const f=S.evForm,v=V();f.tipo=t;const def=(EVENTI.find(x=>x[0]===t)||[,,['S']])[2];f.chi=t==='pionieri'?['S','M']:def.filter(p=>p==='S'||v.conMoglie);if(t==='libera'&&f.quando==='E')f.quando='M';render();}
 function evChi(p,on){const f=S.evForm;f.chi=f.chi.filter(x=>x!==p);if(on)f.chi.push(p);f.chi.sort();f.chi.reverse();}
 function editEvent(id){const e=V().eventi.find(x=>x.id===id);if(!e)return;S.evForm=Object.assign(structuredClone(e),{editId:id,titolo:e.titolo||'',orario:e.orario||'',luogo:e.luogo||'',note:e.note||''});render();scrollTo(0,0);}
 async function saveEvent(){
@@ -1247,14 +1247,32 @@ function visitText(d,v,withDetails){
   }
   return t;
 }
+/* prenotazioni con un orario che cade durante l'adunanza con i pionieri */
+function pioneerClashes(v){
+  return v.bookings.filter(b=>{const e=v.eventi.find(e=>e.tipo==='pionieri'&&e.date===b.date&&e.quando===b.slot&&tmin(e.orario)!=null);
+    if(!e)return false; const t=tmin(bTime(v,b)); return t!=null&&t<tmin(e.orario)+60;});
+}
+async function fixPioneerClashes(){
+  const vid=S.data.attiva;
+  if(await mutate('Orari corretti dopo l\'adunanza con i pionieri',d=>{const v=d.visite.find(x=>x.id===vid);if(!v)return'x';
+    const bad=new Set(pioneerClashes(v).map(b=>b.id));
+    // in ogni mezza giornata la prima prenotazione prende il primo turno (1 ora dopo l'adunanza), le altre il secondo turno
+    const groups={};v.bookings.filter(b=>bad.has(b.id)).forEach(b=>{(groups[b.date+b.slot+b.con]=groups[b.date+b.slot+b.con]||[]).push(b);});
+    Object.values(groups).forEach(list=>{list.sort((x,y)=>String(x.at||'').localeCompare(String(y.at||'')));
+      list.forEach(b=>{const s=v.days.find(x=>x.date===b.date)?.slots?.[b.slot]||{};const others=v.bookings.filter(x=>x.date===b.date&&x.slot===b.slot&&x.con===b.con&&x.id!==b.id&&!bad.has(x.id));
+        const first=apptTime(v,b.date,b.slot,b.con,s);
+        b.ora=(others.some(x=>bTime(v,x)===first)||list.indexOf(b)>0)&&persCap(d,s,b.con)>1?SECOND_TIME[b.slot]:first; delete b.conf;});});
+  }))toast('Orari corretti ✓ Rimanda la conferma a chi era coinvolto');
+}
 function admSummary(){
   const d=S.data,v=V(d);if(!v)return needVisit();
   const booked=new Set(v.bookings.map(b=>b.userId)),none=d.users.filter(u=>!booked.has(u.id)).sort(byName);
   const tot={S:0,M:0},free={S:0,M:0},cnt={};
   v.days.forEach(day=>SLOTS.forEach(([k])=>persList(v).forEach(p=>{if(available(v,day,k,p)){const c=persCap(d,day.slots[k],p);tot[p]+=c;free[p]+=Math.max(0,c-slotBookings(v,day.date,k,p).length);}})));
   v.bookings.forEach(b=>(b.motivi||[]).forEach(m=>cnt[m]=(cnt[m]||0)+1));
-  const txt=visitText(d,v,true);
-  return `<div class="card"><h2>${esc(v.nome)}</h2>
+  const txt=visitText(d,v,true), clash=pioneerClashes(v);
+  return `${clash.length?`<div class="banner warn"><b>${clash.length===1?'1 prenotazione ha':clash.length+' prenotazioni hanno'} un orario durante l'adunanza con i pionieri:</b><br>${clash.map(b=>esc(userName(d,b))+' – '+esc(fmtDay(b.date))+' ore '+esc(bTime(v,b))+' ('+(b.con==='M'?'moglie':'sorvegliante')+')').join('<br>')}
+    <div class="actions"><button class="btn sm" onclick="fixPioneerClashes()">Correggi gli orari</button></div><span class="muted">Dopo la correzione rimanda la conferma con il calendario a queste persone.</span></div>`:''}<div class="card"><h2>${esc(v.nome)}</h2>
     <p><b>${v.bookings.length}</b> prenotazioni</p>
     <p class="muted">Sorvegliante: ${tot.S-free.S} su ${tot.S} posti${v.conMoglie?` · Moglie: ${tot.M-free.M} su ${tot.M} posti`:''}</p>
     <p class="muted">${MOTIVI.map(([k,l])=>`${l}: <b>${cnt[k]||0}</b>`).join(' · ')}</p>
@@ -1294,7 +1312,7 @@ function pdfColumn(d,v,p){ // righe del riquadro di una persona
     let n=0;
     v.eventi.filter(e=>e.date===day.date&&e.quando==='G'&&(e.chi||[]).includes(p)).forEach(e=>{L.push({t:'ev',s:`Tutto il giorno: ${evTitle(e)}${e.orario?' ore '+e.orario:''}${e.luogo?' - '+e.luogo:''}`});n++;});
     for(const[k,label]of SLOTS){
-      const s=day.slots[k]||{}, ev=v.eventi.filter(e=>e.date===day.date&&e.quando===k&&(e.chi||[]).includes(p));
+      const s=day.slots[k]||{}, ev=v.eventi.filter(e=>e.date===day.date&&e.quando===k&&((e.chi||[]).includes(p)||e.tipo==='pionieri'));
       const evL=e=>({t:'ev',s:`${label}: ${evTitle(e)}${e.orario?' ore '+e.orario:''}${e.luogo?' - '+e.luogo:''}`});
       const av=available(v,day,k,p);
       ev.filter(e=>!av||!evAfter(e,s)).forEach(e=>{L.push(evL(e));n++;});
@@ -1410,6 +1428,7 @@ async function saveVisit(){
   if(lost.length&&!confirm(`${lost.length} prenotazioni con la moglie verranno cancellate. Continuare?`))return;
   if(await mutate('Aggiornata la visita',d=>{const v=d.visite.find(x=>x.id===vid);if(!v)return'Visita non trovata';
     const wasM=v.conMoglie;Object.assign(v,val);
+    if(val.conMoglie)v.eventi.forEach(e=>{if(e.tipo==='pionieri'&&!(e.chi||[]).includes('M'))e.chi=['S','M'];});
     if(val.conMoglie&&!wasM)v.days.forEach(day=>SLOTS.forEach(([k])=>{const s=day.slots[k];if(s&&s.S?.on&&!(s.M&&s.M.on))s.M={on:true,cap:s.M?.cap??d.settings.capMoglie};}));
     const ok=validKeys(v);v.bookings=v.bookings.filter(b=>ok.has(bKey(b)));}))toast('Salvato ✓');
 }
